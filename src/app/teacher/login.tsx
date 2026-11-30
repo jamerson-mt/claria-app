@@ -1,12 +1,12 @@
 import { router } from 'expo-router';
 import { ArrowLeft, LogIn } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
-import { Badge } from '@/components/ui/Badge';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAuth } from '@/features/auth/AuthContext';
@@ -15,7 +15,7 @@ import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 export default function TeacherLoginScreen() {
-  const { signIn } = useAuth();
+  const { user, isLoading: authLoading, signIn } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -25,12 +25,26 @@ export default function TeacherLoginScreen() {
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const isAlreadyTeacher = Boolean(
+    user && (user.role === 'teacher' || user.role === 'admin')
+  );
+
+  useEffect(() => {
+    if (!authLoading && isAlreadyTeacher) {
+      router.replace('/teacher/classes');
+    }
+  }, [authLoading, isAlreadyTeacher]);
+
+  if (authLoading || isAlreadyTeacher) {
+    return <ClarIALoadingScreen message="Abrindo suas turmas..." />;
+  }
+
   const handleSubmit = async () => {
     setWarning(null);
     setNetworkError(null);
 
     if (!email.trim() || !password) {
-      setWarning('Informe seu e-mail escolar e sua senha para entrar.');
+      setWarning('Informe seu e-mail escolar e sua senha.');
       return;
     }
 
@@ -59,7 +73,7 @@ export default function TeacherLoginScreen() {
   };
 
   return (
-    <ScreenContainer scroll centered maxWidth={460}>
+    <ScreenContainer scroll centered maxWidth={440}>
       <View style={styles.root}>
         <Pressable
           onPress={() => router.replace('/')}
@@ -68,27 +82,18 @@ export default function TeacherLoginScreen() {
           style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
         >
           <ArrowLeft size={18} color={colors.textSecondary} />
-          <Text style={[styles.backText, { fontFamily: bodyFont('medium') }]}>Tela inicial</Text>
+          <Text style={[styles.backText, { fontFamily: bodyFont('medium') }]}>Voltar</Text>
         </Pressable>
 
         <View style={styles.header}>
           <BrandWordmark size="lg" />
-          <Badge label="Acesso do Professor" tone="neutral" />
           <Text
             style={[
               styles.title,
-              { fontFamily: displayFont('bold'), fontSize: scaleFont(26) },
+              { fontFamily: displayFont('bold'), fontSize: scaleFont(24) },
             ]}
           >
-            Entrar na sala de aula
-          </Text>
-          <Text
-            style={[
-              styles.subtitle,
-              { fontFamily: bodyFont('regular'), fontSize: scaleFont(15) },
-            ]}
-          >
-            Acesse suas turmas cadastradas pela gestão escolar para liberar tablets e acompanhar alunos.
+            Acesso do Professor
           </Text>
         </View>
 
@@ -98,7 +103,7 @@ export default function TeacherLoginScreen() {
 
         <Card style={styles.formCard}>
           <Input
-            label="E-mail institucional"
+            label="E-mail"
             value={email}
             onChangeText={(text) => {
               setEmail(text);
@@ -139,14 +144,11 @@ export default function TeacherLoginScreen() {
         <Pressable
           onPress={fillDemoTeacher}
           accessibilityRole="button"
-          accessibilityLabel="Preencher conta de demonstração do professor"
-          style={({ pressed }) => [styles.devBox, pressed && styles.pressed]}
+          accessibilityLabel="Preencher conta de teste do professor"
+          style={({ pressed }) => [styles.demoLink, pressed && styles.pressed]}
         >
-          <Text style={[styles.devLabel, { fontFamily: bodyFont('semibold') }]}>
-            Conta inicial de desenvolvimento
-          </Text>
-          <Text style={[styles.devCreds, { fontFamily: bodyFont('regular') }]}>
-            professora@claria.edu.br • claria123 (toque para preencher)
+          <Text style={[styles.demoText, { fontFamily: bodyFont('medium') }]}>
+            Usar conta de teste (professora@claria.edu.br)
           </Text>
         </Pressable>
       </View>
@@ -171,16 +173,13 @@ const createStyles = (c: ColorPalette) =>
       fontSize: 14,
     },
     header: {
+      alignItems: 'center',
       gap: spacing.sm,
     },
     title: {
       color: c.textPrimary,
-      letterSpacing: -0.5,
-      marginTop: spacing.xxs,
-    },
-    subtitle: {
-      color: c.textSecondary,
-      lineHeight: 22,
+      letterSpacing: -0.4,
+      textAlign: 'center',
     },
     formCard: {
       gap: spacing.md,
@@ -188,22 +187,17 @@ const createStyles = (c: ColorPalette) =>
     submitBtn: {
       marginTop: spacing.xs,
     },
-    devBox: {
-      padding: spacing.md,
-      borderRadius: radii.md,
-      backgroundColor: c.bgSurfaceSubtle,
-      borderWidth: 1,
-      borderColor: c.borderSubtle,
-      gap: 4,
+    demoLink: {
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
     },
-    devLabel: {
-      color: c.textSecondaryCard,
-      fontSize: 12,
-      letterSpacing: 0.2,
-    },
-    devCreds: {
+    demoText: {
       color: c.textSecondary,
       fontSize: 13,
+      textAlign: 'center',
     },
     pressed: {
       opacity: 0.82,

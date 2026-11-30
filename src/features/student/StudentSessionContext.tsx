@@ -70,6 +70,7 @@ interface StudentSessionContextValue {
   adaptations: UIAdaptations | null;
   isVoiceCompanionActive: boolean;
   isVoiceInputPreferred: boolean;
+  isRestoringSession: boolean;
   isLoading: boolean;
   error: string | null;
   initializeTablet: (preferredClassroomId?: string) => Promise<void>;
@@ -94,6 +95,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   const [selectedClassroomId, setSelectedClassroomId] = useState<string | null>(null);
   const [tabletStatus, setTabletStatus] = useState<TabletStatusResponse | null>(null);
   const [adaptations, setAdaptations] = useState<UIAdaptations | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -172,6 +174,47 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
     setDeviceId(generated);
     return generated;
   }, []);
+
+  // Verifica na abertura do app se este dispositivo já está pareado com algum aluno
+  useEffect(() => {
+    let active = true;
+
+    async function restorePairedStudent() {
+      try {
+        const savedDeviceId = await storage.getItem(DEVICE_ID_KEY);
+        if (!savedDeviceId) return;
+
+        deviceIdRef.current = savedDeviceId;
+        if (active) setDeviceId(savedDeviceId);
+
+        const savedClassId = await storage.getItem(CLASSROOM_ID_KEY);
+        if (savedClassId && active) {
+          setSelectedClassroomId(savedClassId);
+        }
+
+        const status = await accessApi.getTabletStatusByDevice(
+          savedDeviceId,
+          savedClassId ?? undefined
+        );
+
+        if (active && status.status === 'paired' && status.student) {
+          setSelectedClassroomId(status.classroom_id);
+          syncDialogueStudent(status.student.id);
+          setTabletStatus(status);
+          syncAdaptiveTheme(status.student, null);
+        }
+      } catch {
+        // Sem pareamento ativo ou offline: segue normalmente para a tela de entrada
+      } finally {
+        if (active) setIsRestoringSession(false);
+      }
+    }
+
+    void restorePairedStudent();
+    return () => {
+      active = false;
+    };
+  }, [syncAdaptiveTheme, syncDialogueStudent]);
 
   const initializeTablet = useCallback(
     async (preferredClassroomId?: string) => {
@@ -374,6 +417,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       adaptations,
       isVoiceCompanionActive,
       isVoiceInputPreferred,
+      isRestoringSession,
       isLoading,
       error,
       initializeTablet,
@@ -396,6 +440,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       getAgentDialogueMetadata,
       initializeTablet,
       isLoading,
+      isRestoringSession,
       isVoiceCompanionActive,
       isVoiceInputPreferred,
       markDialogueFacts,

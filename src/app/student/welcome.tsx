@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import type { AgentInteractionResponse, UIContext } from '@/features/agent/types';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
@@ -24,6 +25,7 @@ export default function StudentWelcomeScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
+    isRestoringSession,
     refreshStatus,
     planAndRecordScreenEntry,
     getAgentDialogueMetadata,
@@ -51,11 +53,12 @@ export default function StudentWelcomeScreen() {
   }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
+    if (isRestoringSession) return;
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
       void stopSpeaking();
       router.replace('/student');
     }
-  }, [studentId, tabletStatus]);
+  }, [isRestoringSession, studentId, tabletStatus]);
 
   const replayWelcome = useCallback(() => {
     if (!student) return;
@@ -220,6 +223,10 @@ export default function StudentWelcomeScreen() {
     }, POLL_INTERVAL_MS);
     return () => clearInterval(intervalId);
   }, [refreshStatus]);
+
+  if (isRestoringSession) {
+    return <ClarIALoadingScreen message="Retomando sua aula..." />;
+  }
 
   if (!student || !tabletStatus) {
     return null;

@@ -5,17 +5,20 @@ import {
   GraduationCap,
   SlidersHorizontal,
   Tablet,
+  Volume2,
 } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { useAuth } from '@/features/auth/AuthContext';
+import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
+import { useStudentSession } from '@/features/student/StudentSessionContext';
 import {
   getApiBaseUrl,
   normalizeApiUrl,
@@ -26,7 +29,8 @@ import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 export default function HomeScreen() {
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
+  const { tabletStatus, isRestoringSession } = useStudentSession();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -34,24 +38,97 @@ export default function HomeScreen() {
   const [serverUrlDraft, setServerUrlDraft] = useState(getApiBaseUrl());
   const [serverFeedback, setServerFeedback] = useState<string | null>(null);
   const [testingServer, setTestingServer] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<'idle' | 'loading' | 'speaking'>('idle');
+  const [spotlight, setSpotlight] = useState<string | null>(null);
+  const redirectedRef = useRef(false);
+
+  const activeSessionTarget = useMemo<{
+    route: '/admin' | '/teacher/classes' | '/student/session' | '/student/welcome';
+    message: string;
+  } | null>(() => {
+    if (authLoading || isRestoringSession) return null;
+    if (user?.role === 'admin') {
+      return { route: '/admin', message: 'Abrindo gestão escolar...' };
+    }
+    if (user?.role === 'teacher') {
+      return { route: '/teacher/classes', message: 'Abrindo suas turmas...' };
+    }
+    if (tabletStatus?.status === 'paired' && tabletStatus.student) {
+      return tabletStatus.student.calibrated
+        ? {
+            route: '/student/session',
+            message: `Retomando seus estudos, ${tabletStatus.student.preferred_name}...`,
+          }
+        : {
+            route: '/student/welcome',
+            message: `Abrindo sua aula, ${tabletStatus.student.preferred_name}...`,
+          };
+    }
+    return null;
+  }, [authLoading, isRestoringSession, tabletStatus, user]);
+
+  // Se já existe aluno, professor ou gestor logado, pula direto para a tela da sessão
+  useEffect(() => {
+    if (!activeSessionTarget) {
+      redirectedRef.current = false;
+      return;
+    }
+    if (redirectedRef.current) return;
+    redirectedRef.current = true;
+    void stopSpeaking();
+    router.replace(activeSessionTarget.route);
+  }, [activeSessionTarget]);
+
+  useEffect(() => {
+    return () => {
+      void stopSpeaking();
+    };
+  }, []);
+
+  if (authLoading || isRestoringSession) {
+    return <ClarIALoadingScreen message="Verificando sua sessão..." />;
+  }
+
+  if (activeSessionTarget) {
+    return <ClarIALoadingScreen message={activeSessionTarget.message} />;
+  }
+
+  const handleListenOptions = () => {
+    if (voicePhase !== 'idle') {
+      void stopSpeaking();
+      setVoicePhase('idle');
+      setSpotlight(null);
+      return;
+    }
+    const text =
+      'Bem-vindo à ClarIA. Toque em Sou Aluno para entrar na aula, ou em Sou Professor para acessar suas turmas.';
+    void speakPtBr(text, {
+      cues: [
+        { match: 'Sou Aluno', targetId: 'student' },
+        { match: 'Sou Professor', targetId: 'teacher' },
+      ],
+      onLoading: () => setVoicePhase('loading'),
+      onStart: () => setVoicePhase('speaking'),
+      onHighlightChange: setSpotlight,
+      onDone: () => {
+        setVoicePhase('idle');
+        setSpotlight(null);
+      },
+    });
+  };
 
   const handleOpenStudent = () => {
+    void stopSpeaking();
     router.push('/student');
   };
 
   const handleOpenTeacher = () => {
-    if (user && (user.role === 'teacher' || user.role === 'admin')) {
-      router.push('/teacher/classes');
-      return;
-    }
+    void stopSpeaking();
     router.push('/teacher/login');
   };
 
   const handleOpenAdmin = () => {
-    if (user && user.role === 'admin') {
-      router.push('/admin');
-      return;
-    }
+    void stopSpeaking();
     router.push('/admin/login');
   };
 
@@ -90,139 +167,37 @@ export default function HomeScreen() {
   };
 
   return (
-    <ScreenContainer scroll centered maxWidth={560}>
-      <View style={styles.root}>
-        {/* Cabeçalho editorial minimalista */}
-        <View style={styles.hero}>
-          <Badge label="Acessibilidade WCAG 2.2 AAA" tone="cyan" dot />
-          <View style={styles.brandBlock}>
-            <BrandWordmark size="xl" />
-            <Text
-              style={[
-                styles.headline,
-                { fontFamily: displayFont('bold'), fontSize: scaleFont(26) },
-              ]}
-            >
-              Como você vai acessar hoje?
-            </Text>
-            <Text
-              style={[
-                styles.lead,
-                { fontFamily: bodyFont('regular'), fontSize: scaleFont(15) },
-              ]}
-            >
-              Escolha o perfil deste dispositivo para iniciar com conforto, clareza e foco na aula.
-            </Text>
-          </View>
-        </View>
-
-        {/* Acessos principais de sala de aula */}
-        <View style={styles.roleStack}>
+    <ScreenContainer maxWidth={520}>
+      <View style={styles.layout}>
+        {/* Barra superior discreta: ouvir opções + ajustes */}
+        <View style={styles.topBar}>
           <Pressable
-            onPress={handleOpenStudent}
+            onPress={handleListenOptions}
             accessibilityRole="button"
-            accessibilityLabel="Acesso do Aluno no tablet compartilhado"
+            accessibilityLabel="Ouvir as opções de acesso em voz alta"
+            accessibilityState={{ selected: voicePhase !== 'idle' }}
             style={({ pressed }) => [
-              styles.roleCard,
-              styles.roleCardPrimary,
+              styles.topChip,
+              voicePhase !== 'idle' && styles.topChipActive,
               pressed && styles.pressed,
             ]}
           >
-            <View style={[styles.roleIconBox, styles.roleIconPrimary]}>
-              <Tablet size={26} color={colors.accentCyan} />
-            </View>
-
-            <View style={styles.roleBody}>
-              <Text
-                style={[
-                  styles.roleEyebrow,
-                  { fontFamily: bodyFont('semibold'), color: colors.accentCyan },
-                ]}
-              >
-                TABLET DA SALA
-              </Text>
-              <Text
-                style={[
-                  styles.roleTitle,
-                  { fontFamily: displayFont('bold'), fontSize: scaleFont(20) },
-                ]}
-              >
-                Sou Aluno
-              </Text>
-              <Text
-                style={[
-                  styles.roleDesc,
-                  { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
-                ]}
-              >
-                Exibe seu número de 2 dígitos na tela com apoio de voz até o professor liberar sua aula.
-              </Text>
-            </View>
-
-            <View style={[styles.arrowCircle, styles.arrowCirclePrimary]}>
-              <ArrowRight size={20} color={colors.accentInk} />
-            </View>
-          </Pressable>
-
-          <Pressable
-            onPress={handleOpenTeacher}
-            accessibilityRole="button"
-            accessibilityLabel="Acesso do Professor para chamada ao vivo e turmas"
-            style={({ pressed }) => [styles.roleCard, pressed && styles.pressed]}
-          >
-            <View style={styles.roleIconBox}>
-              <GraduationCap size={26} color={colors.textPrimary} />
-            </View>
-
-            <View style={styles.roleBody}>
-              <Text
-                style={[
-                  styles.roleEyebrow,
-                  { fontFamily: bodyFont('semibold'), color: colors.textSecondaryCard },
-                ]}
-              >
-                CELULAR • UMA MÃO
-              </Text>
-              <Text
-                style={[
-                  styles.roleTitle,
-                  { fontFamily: displayFont('bold'), fontSize: scaleFont(20) },
-                ]}
-              >
-                Sou Professor
-              </Text>
-              <Text
-                style={[
-                  styles.roleDesc,
-                  { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
-                ]}
-              >
-                Acesse suas turmas, libere tablets em 2 toques e registre dificuldades para a IA.
-              </Text>
-            </View>
-
-            <View style={styles.arrowCircle}>
-              <ArrowRight size={20} color={colors.textSecondaryCard} />
-            </View>
-          </Pressable>
-        </View>
-
-        {/* Rodapé discreto: Gestão Escolar + Ajustes (Tema & Servidor) */}
-        <View style={styles.footer}>
-          <Pressable
-            onPress={handleOpenAdmin}
-            accessibilityRole="button"
-            accessibilityLabel="Acessar Gestão Escolar como administrador"
-            style={({ pressed }) => [styles.footerLink, pressed && styles.pressed]}
-          >
-            <Building2 size={17} color={colors.textSecondary} />
+            <Volume2
+              size={18}
+              color={voicePhase !== 'idle' ? colors.accentInk : colors.textPrimary}
+            />
             <Text
               style={[
-                styles.footerLinkText,
-                { fontFamily: bodyFont('medium'), fontSize: scaleFont(14) },
+                styles.topChipText,
+                voicePhase !== 'idle' && styles.topChipTextActive,
+                { fontFamily: bodyFont('semibold'), fontSize: scaleFont(13) },
               ]}
             >
-              Gestão Escolar (Administrador)
+              {voicePhase === 'loading'
+                ? 'Carregando...'
+                : voicePhase === 'speaking'
+                  ? 'Ouvindo'
+                  : 'Ouvir'}
             </Text>
           </Pressable>
 
@@ -234,16 +209,130 @@ export default function HomeScreen() {
             }}
             accessibilityRole="button"
             accessibilityLabel="Abrir ajustes de tema e servidor"
-            style={({ pressed }) => [styles.settingsChip, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.topChip, pressed && styles.pressed]}
           >
-            <SlidersHorizontal size={15} color={colors.textSecondaryCard} />
+            <SlidersHorizontal size={16} color={colors.textSecondaryCard} />
             <Text
               style={[
-                styles.settingsChipText,
+                styles.topChipText,
                 { fontFamily: bodyFont('semibold'), fontSize: scaleFont(13) },
               ]}
             >
               Ajustes
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Centro minimalista */}
+        <View style={styles.center}>
+          <View style={styles.brandBlock}>
+            <BrandWordmark size="xl" />
+            <Text
+              style={[
+                styles.headline,
+                { fontFamily: displayFont('bold'), fontSize: scaleFont(24) },
+              ]}
+            >
+              Como deseja entrar?
+            </Text>
+          </View>
+
+          <View style={styles.roleStack}>
+            <Pressable
+              onPress={handleOpenStudent}
+              accessibilityRole="button"
+              accessibilityLabel="Sou Aluno: entrar na aula"
+              style={({ pressed }) => [
+                styles.roleCard,
+                styles.roleCardPrimary,
+                spotlight === 'student' && styles.roleCardSpotlight,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={[styles.roleIconBox, styles.roleIconPrimary]}>
+                <Tablet size={24} color={colors.accentCyan} />
+              </View>
+
+              <View style={styles.roleBody}>
+                <Text
+                  style={[
+                    styles.roleTitle,
+                    { fontFamily: displayFont('bold'), fontSize: scaleFont(20) },
+                  ]}
+                >
+                  Sou Aluno
+                </Text>
+                <Text
+                  style={[
+                    styles.roleSub,
+                    { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
+                  ]}
+                >
+                  Entrar na aula
+                </Text>
+              </View>
+
+              <View style={[styles.arrowCircle, styles.arrowCirclePrimary]}>
+                <ArrowRight size={20} color={colors.accentInk} />
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={handleOpenTeacher}
+              accessibilityRole="button"
+              accessibilityLabel="Sou Professor: acessar turmas e chamada"
+              style={({ pressed }) => [
+                styles.roleCard,
+                spotlight === 'teacher' && styles.roleCardSpotlight,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={styles.roleIconBox}>
+                <GraduationCap size={24} color={colors.textPrimary} />
+              </View>
+
+              <View style={styles.roleBody}>
+                <Text
+                  style={[
+                    styles.roleTitle,
+                    { fontFamily: displayFont('bold'), fontSize: scaleFont(20) },
+                  ]}
+                >
+                  Sou Professor
+                </Text>
+                <Text
+                  style={[
+                    styles.roleSub,
+                    { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
+                  ]}
+                >
+                  Turmas e chamada
+                </Text>
+              </View>
+
+              <View style={styles.arrowCircle}>
+                <ArrowRight size={20} color={colors.textSecondaryCard} />
+              </View>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Rodapé discreto */}
+        <View style={styles.footer}>
+          <Pressable
+            onPress={handleOpenAdmin}
+            accessibilityRole="button"
+            accessibilityLabel="Acessar Gestão Escolar"
+            style={({ pressed }) => [styles.adminLink, pressed && styles.pressed]}
+          >
+            <Building2 size={16} color={colors.textSecondary} />
+            <Text
+              style={[
+                styles.adminLinkText,
+                { fontFamily: bodyFont('medium'), fontSize: scaleFont(14) },
+              ]}
+            >
+              Gestão escolar
             </Text>
           </Pressable>
         </View>
@@ -252,7 +341,7 @@ export default function HomeScreen() {
       <BottomSheet
         visible={settingsSheetOpen}
         title="Ajustes"
-        subtitle="Personalize a aparência do aplicativo e a conexão com o servidor da escola."
+        subtitle="Tema da tela e endereço do servidor da escola."
         onClose={() => setSettingsSheetOpen(false)}
       >
         <View style={styles.settingSection}>
@@ -306,72 +395,97 @@ export default function HomeScreen() {
 
 const createStyles = (c: ColorPalette) =>
   StyleSheet.create({
-    root: {
-      gap: spacing.xxl,
-      paddingVertical: spacing.md,
-    },
-    hero: {
+    layout: {
+      flex: 1,
+      justifyContent: 'space-between',
       gap: spacing.lg,
     },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 48,
+    },
+    topChip: {
+      minHeight: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+    },
+    topChipActive: {
+      backgroundColor: c.accentCyan,
+      borderColor: c.textPrimary,
+    },
+    topChipText: {
+      color: c.textPrimary,
+    },
+    topChipTextActive: {
+      color: c.accentInk,
+    },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      gap: spacing.xxl,
+    },
     brandBlock: {
-      gap: spacing.sm,
+      alignItems: 'center',
+      gap: spacing.md,
     },
     headline: {
-      color: c.textPrimary,
-      letterSpacing: -0.6,
-      marginTop: spacing.xs,
-    },
-    lead: {
-      color: c.textSecondary,
-      lineHeight: 23,
+      color: c.textSecondaryCard,
+      letterSpacing: -0.4,
+      textAlign: 'center',
     },
     roleStack: {
       gap: spacing.md,
     },
     roleCard: {
-      minHeight: 112,
+      minHeight: 88,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.md,
-      padding: spacing.lg,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
       borderRadius: radii.xl,
       backgroundColor: c.bgSurface,
-      borderWidth: 1,
+      borderWidth: 1.5,
       borderColor: c.borderSubtle,
     },
     roleCardPrimary: {
       borderColor: c.accentCyanBorder,
-      backgroundColor: c.bgSurface,
+    },
+    roleCardSpotlight: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
+      borderWidth: 2.5,
+      transform: [{ scale: 1.02 }],
     },
     roleIconBox: {
-      width: 54,
-      height: 54,
+      width: 52,
+      height: 52,
       borderRadius: radii.lg,
       backgroundColor: c.bgSurfaceElevated,
-      borderWidth: 1,
-      borderColor: c.borderSubtle,
       alignItems: 'center',
       justifyContent: 'center',
     },
     roleIconPrimary: {
       backgroundColor: c.accentCyanSoft,
-      borderColor: c.accentCyanBorder,
     },
     roleBody: {
       flex: 1,
-      gap: 4,
-    },
-    roleEyebrow: {
-      fontSize: 11,
-      letterSpacing: 0.9,
+      gap: 2,
     },
     roleTitle: {
       color: c.textPrimary,
       letterSpacing: -0.3,
     },
-    roleDesc: {
+    roleSub: {
       color: c.textSecondaryCard,
-      lineHeight: 20,
     },
     arrowCircle: {
       width: 40,
@@ -385,38 +499,19 @@ const createStyles = (c: ColorPalette) =>
       backgroundColor: c.accentCyan,
     },
     footer: {
-      flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      flexWrap: 'wrap',
-      gap: spacing.sm,
-      paddingTop: spacing.md,
-      borderTopWidth: 1,
-      borderTopColor: c.borderSubtle,
+      paddingBottom: spacing.xs,
     },
-    footerLink: {
+    adminLink: {
       minHeight: touchTargets.teacher,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.xs,
-      paddingHorizontal: spacing.xs,
-    },
-    footerLinkText: {
-      color: c.textSecondary,
-    },
-    settingsChip: {
-      minHeight: 42,
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
       paddingHorizontal: spacing.md,
       borderRadius: radii.pill,
-      backgroundColor: c.bgSurface,
-      borderWidth: 1,
-      borderColor: c.borderMedium,
     },
-    settingsChipText: {
-      color: c.textPrimary,
+    adminLinkText: {
+      color: c.textSecondary,
     },
     settingSection: {
       gap: spacing.sm,

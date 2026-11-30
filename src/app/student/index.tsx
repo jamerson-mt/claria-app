@@ -1,11 +1,12 @@
 import { router } from 'expo-router';
 import { ArrowLeft, Check, MapPin, Volume2 } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { PulseDot } from '@/components/ui/PulseDot';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { preloadSpeech, speakPtBr, stopSpeaking } from '@/features/speech/speechService';
@@ -56,7 +57,7 @@ export default function StudentWaitingScreen() {
     if (tabletStatus?.status === 'paired' && tabletStatus.student && !redirectedRef.current) {
       redirectedRef.current = true;
       void stopSpeaking();
-      router.replace('/student/welcome');
+      router.replace(tabletStatus.student.calibrated ? '/student/session' : '/student/welcome');
     }
   }, [tabletStatus]);
 
@@ -89,6 +90,15 @@ export default function StudentWaitingScreen() {
   };
 
   const activeClassroom = classrooms.find((c) => c.id === selectedClassroomId);
+
+  if (isLoading && !tabletStatus) {
+    return (
+      <ClarIALoadingScreen
+        message="Preparando o seu número de hoje..."
+        subtitle="Conectando à sala de aula"
+      />
+    );
+  }
 
   return (
     <ScreenContainer maxWidth={680}>
@@ -129,24 +139,17 @@ export default function StudentWaitingScreen() {
         ) : null}
 
         <View style={styles.center}>
-          {isLoading && !tabletStatus ? (
-            <View style={styles.loadingState}>
-              <ActivityIndicator size="large" color={colors.accentCyan} />
-              <Text
-                style={[
-                  styles.loadingText,
-                  { fontFamily: bodyFont('medium'), fontSize: scaleFont(16) },
-                ]}
-              >
-                Preparando o seu número de hoje...
-              </Text>
-            </View>
-          ) : tabletStatus ? (
+          {tabletStatus ? (
             <>
-              <View
-                style={[styles.pairingCard, voicePhase === 'speaking' && styles.pairingCardSpeaking]}
-                accessible
-                accessibilityLabel={`Seu número de hoje é ${tabletStatus.code}`}
+              <Pressable
+                onPress={() => void handleSpeakNumber()}
+                style={({ pressed }) => [
+                  styles.pairingCard,
+                  voicePhase === 'speaking' && styles.pairingCardSpeaking,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`Seu número de hoje é ${tabletStatus.code}. Toque para ouvir em voz alta.`}
               >
                 <Text
                   style={[
@@ -180,7 +183,7 @@ export default function StudentWaitingScreen() {
                 >
                   {tabletStatus.classroom_name}
                 </Text>
-              </View>
+              </Pressable>
 
               <Button
                 label={
@@ -316,13 +319,6 @@ const createStyles = (c: ColorPalette) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: spacing.xl,
-    },
-    loadingState: {
-      alignItems: 'center',
-      gap: spacing.md,
-    },
-    loadingText: {
-      color: c.textSecondary,
     },
     pairingCard: {
       width: '100%',

@@ -7,12 +7,13 @@ import {
   Unlink,
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { Input } from '@/components/ui/Input';
 import { PulseDot } from '@/components/ui/PulseDot';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
@@ -46,7 +47,7 @@ function formatTodayLabel(): string {
 
 export default function TeacherLiveClassScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { token } = useAuth();
+  const { token, isLoading: authLoading } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -82,6 +83,7 @@ export default function TeacherLiveClassScreen() {
   }, [id, token]);
 
   useEffect(() => {
+    if (authLoading) return;
     if (!token) {
       router.replace('/teacher/login');
       return;
@@ -96,7 +98,7 @@ export default function TeacherLiveClassScreen() {
       clearTimeout(kickoffId);
       clearInterval(intervalId);
     };
-  }, [loadLive, token]);
+  }, [authLoading, loadLive, token]);
 
   const selectedTablet =
     session?.waiting_tablets.find((t) => t.pairing_id === selectedPairingId) ?? null;
@@ -213,6 +215,15 @@ export default function TeacherLiveClassScreen() {
     return base;
   }, [draftDifficulties]);
 
+  if (authLoading || (loading && !session)) {
+    return (
+      <ClarIALoadingScreen
+        message="Carregando sala ao vivo..."
+        subtitle="Sincronizando tablets e presença da turma"
+      />
+    );
+  }
+
   return (
     <ScreenContainer scroll maxWidth={560}>
       <View style={styles.root}>
@@ -261,11 +272,7 @@ export default function TeacherLiveClassScreen() {
 
         {error ? <ConnectionBanner message={error} onRetry={() => void loadLive()} /> : null}
 
-        {loading && !session ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color={colors.accentCyan} />
-          </View>
-        ) : session ? (
+        {session ? (
           <>
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
@@ -615,10 +622,6 @@ const createStyles = (c: ColorPalette) =>
     },
     dateMeta: {
       color: c.textSecondary,
-    },
-    centerBox: {
-      paddingVertical: spacing.xxxl,
-      alignItems: 'center',
     },
     section: {
       gap: spacing.sm,

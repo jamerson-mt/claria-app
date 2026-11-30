@@ -8,13 +8,14 @@ import {
   Users,
 } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
@@ -41,7 +42,7 @@ import {
 type AdminTab = 'classrooms' | 'students' | 'teachers';
 
 export default function AdminDashboardScreen() {
-  const { token, user, signOut } = useAuth();
+  const { token, user, isLoading: authLoading, signOut } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -82,6 +83,7 @@ export default function AdminDashboardScreen() {
   const [savingTeacher, setSavingTeacher] = useState(false);
 
   const loadOverview = useCallback(async () => {
+    if (authLoading) return;
     if (!token || user?.role !== 'admin') {
       router.replace('/admin/login');
       return;
@@ -99,7 +101,7 @@ export default function AdminDashboardScreen() {
     } finally {
       setLoading(false);
     }
-  }, [token, user?.role]);
+  }, [authLoading, token, user?.role]);
 
   useFocusEffect(
     useCallback(() => {
@@ -259,6 +261,15 @@ export default function AdminDashboardScreen() {
   const toggleIdInList = (list: string[], id: string): string[] =>
     list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
 
+  if (authLoading || (loading && !overview)) {
+    return (
+      <ClarIALoadingScreen
+        message="Carregando painel escolar..."
+        subtitle="Sincronizando turmas, alunos e professores"
+      />
+    );
+  }
+
   return (
     <ScreenContainer scroll maxWidth={720}>
       <View style={styles.root}>
@@ -304,7 +315,7 @@ export default function AdminDashboardScreen() {
               { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
             ]}
           >
-            Responsável: {user?.name ?? 'Gestor'} • MVP administrativo
+            Responsável: {user?.name ?? 'Gestor'}
           </Text>
         </View>
 
@@ -317,11 +328,7 @@ export default function AdminDashboardScreen() {
           </View>
         ) : null}
 
-        {loading && !overview ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color={colors.accentCyan} />
-          </View>
-        ) : overview ? (
+        {overview ? (
           <>
             <View style={styles.statsRow}>
               <Card style={styles.statCard}>
@@ -970,10 +977,6 @@ const createStyles = (c: ColorPalette) =>
       flex: 1,
       color: c.statusEmeraldText,
       fontSize: 14,
-    },
-    centerBox: {
-      paddingVertical: spacing.xxxl,
-      alignItems: 'center',
     },
     statsRow: {
       flexDirection: 'row',

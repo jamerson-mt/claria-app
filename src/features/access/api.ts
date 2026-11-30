@@ -25,7 +25,7 @@ export const accessApi = {
   },
 
   getMe(token: string): Promise<UserSummary> {
-    return apiRequest<UserSummary>('/api/v1/access/auth/me', { token });
+    return apiRequest<UserSummary>('/api/v1/access/auth/me', { token, timeoutMs: 5_000 });
   },
 
   logout(token: string): Promise<void> {
@@ -49,6 +49,14 @@ export const accessApi = {
 
   getTabletStatus(pairingId: string): Promise<TabletStatusResponse> {
     return apiRequest<TabletStatusResponse>(`/api/v1/access/tablets/${pairingId}/status`);
+  },
+
+  getTabletStatusByDevice(deviceId: string, classroomId?: string): Promise<TabletStatusResponse> {
+    const query = classroomId ? `?classroom_id=${encodeURIComponent(classroomId)}` : '';
+    return apiRequest<TabletStatusResponse>(
+      `/api/v1/access/tablets/device/${encodeURIComponent(deviceId)}/status${query}`,
+      { timeoutMs: 4_500 }
+    );
   },
 
   releaseTablet(pairingId: string): Promise<void> {

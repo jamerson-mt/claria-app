@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { accessApi } from '@/features/access/api';
@@ -56,6 +57,7 @@ export default function StudentCalibrationScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
+    isRestoringSession,
     isVoiceCompanionActive,
     applyStudentUpdate,
     planAndRecordScreenEntry,
@@ -88,11 +90,12 @@ export default function StudentCalibrationScreen() {
   }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
+    if (isRestoringSession) return;
     if (!hasStudent) {
       void stopSpeaking();
       router.replace('/student');
     }
-  }, [hasStudent]);
+  }, [hasStudent, isRestoringSession]);
 
   const applyAdaptivePreview = useCallback(
     (nextSet: Set<CalibrationOptionKey>) => {
@@ -552,6 +555,10 @@ export default function StudentCalibrationScreen() {
       studentId,
     ])
   );
+
+  if (isRestoringSession) {
+    return <ClarIALoadingScreen message="Carregando seus ajustes..." />;
+  }
 
   if (!student) {
     return null;

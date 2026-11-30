@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import type { AgentInteractionResponse, UIContext } from '@/features/agent/types';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
@@ -28,6 +29,7 @@ export default function StudentSessionScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
+    isRestoringSession,
     isVoiceCompanionActive,
     refreshStatus,
     planAndRecordScreenEntry,
@@ -55,11 +57,12 @@ export default function StudentSessionScreen() {
   }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
+    if (isRestoringSession) return;
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
       void stopSpeaking();
       router.replace('/student');
     }
-  }, [studentId, tabletStatus]);
+  }, [isRestoringSession, studentId, tabletStatus]);
 
   const replaySessionOverview = useCallback(() => {
     if (!student) return;
@@ -235,6 +238,10 @@ export default function StudentSessionScreen() {
       clearInterval(intervalId);
     };
   }, [refreshStatus]);
+
+  if (isRestoringSession) {
+    return <ClarIALoadingScreen message="Retomando sua aula..." />;
+  }
 
   if (!student || !tabletStatus) {
     return null;

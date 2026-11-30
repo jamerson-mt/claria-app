@@ -17,13 +17,12 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { AuthProvider } from '@/features/auth/AuthContext';
 import { StudentSessionProvider } from '@/features/student/StudentSessionContext';
 import { loadSavedApiBaseUrl } from '@/services/config';
 import { ThemeProvider, useClarIATheme } from '@/theme/ThemeContext';
-import { darkColors } from '@/theme/tokens';
 
 function RootNavigator() {
   const { colorScheme, colors } = useClarIATheme();
@@ -62,10 +61,10 @@ export default function RootLayout() {
 
   if (!fontsLoaded || !configReady) {
     return (
-      <View style={styles.splash}>
+      <>
         <StatusBar style="light" />
-        <ActivityIndicator size="large" color={darkColors.accentCyan} />
-      </View>
+        <ClarIALoadingScreen standalone message="Preparando a ClarIA..." />
+      </>
     );
   }
 
@@ -81,12 +80,3 @@ export default function RootLayout() {
     </SafeAreaProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  splash: {
-    flex: 1,
-    backgroundColor: darkColors.bgCanvas,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});

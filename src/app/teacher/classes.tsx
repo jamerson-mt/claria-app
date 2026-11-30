@@ -8,12 +8,13 @@ import {
   Users,
 } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Card } from '@/components/ui/Card';
+import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { PulseDot } from '@/components/ui/PulseDot';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
@@ -25,7 +26,7 @@ import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, type ColorPalette } from '@/theme/tokens';
 
 export default function TeacherClassesScreen() {
-  const { token, user, signOut } = useAuth();
+  const { token, user, isLoading: authLoading, signOut } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -35,6 +36,7 @@ export default function TeacherClassesScreen() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const loadClassrooms = useCallback(async () => {
+    if (authLoading) return;
     if (!token) {
       router.replace('/teacher/login');
       return;
@@ -48,7 +50,7 @@ export default function TeacherClassesScreen() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [authLoading, token]);
 
   useFocusEffect(
     useCallback(() => {
@@ -64,6 +66,15 @@ export default function TeacherClassesScreen() {
     await signOut();
     router.replace('/');
   };
+
+  if (authLoading || (loading && classrooms.length === 0)) {
+    return (
+      <ClarIALoadingScreen
+        message="Carregando suas turmas..."
+        subtitle="Buscando salas e status de presença"
+      />
+    );
+  }
 
   return (
     <ScreenContainer scroll maxWidth={600}>
@@ -134,11 +145,7 @@ export default function TeacherClassesScreen() {
 
         {error ? <ConnectionBanner message={error} onRetry={() => void loadClassrooms()} /> : null}
 
-        {loading ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color={colors.accentCyan} />
-          </View>
-        ) : classrooms.length === 0 ? (
+        {classrooms.length === 0 ? (
           <Card style={styles.emptyCard}>
             <Text
               style={[
@@ -320,10 +327,6 @@ const createStyles = (c: ColorPalette) =>
     refreshText: {
       color: c.textSecondaryCard,
       fontSize: 13,
-    },
-    centerBox: {
-      paddingVertical: spacing.xxxl,
-      alignItems: 'center',
     },
     emptyCard: {
       gap: spacing.xs,
