@@ -1,10 +1,15 @@
-import { RefreshCw, Server, WifiOff } from 'lucide-react-native';
+import { Check, RefreshCw, Server, WifiOff } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { getApiBaseUrl, setCustomApiBaseUrl } from '@/services/config';
+import {
+  getApiBaseUrl,
+  normalizeApiUrl,
+  resolveDefaultApiUrl,
+  setCustomApiBaseUrl,
+} from '@/services/config';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { colors, radii, spacing } from '@/theme/tokens';
 
@@ -17,11 +22,43 @@ export function ConnectionBanner({ message, onRetry }: ConnectionBannerProps) {
   const { bodyFont, scaleFont } = useClarIATheme();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState(getApiBaseUrl());
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  const handleTest = async (rawUrl: string) => {
+    const normalized = normalizeApiUrl(rawUrl) || resolveDefaultApiUrl();
+    setTesting(true);
+    setTestResult(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`${normalized}/health`, { signal: controller.signal });
+      if (res.ok) {
+        setTestResult({ ok: true, text: `Conectado com sucesso em ${normalized}` });
+      } else {
+        setTestResult({ ok: false, text: `Servidor respondeu HTTP ${res.status}.` });
+      }
+    } catch {
+      setTestResult({
+        ok: false,
+        text: `Não foi possível alcançar ${normalized}. Confira Wi-Fi e Firewall da porta 8000.`,
+      });
+    } finally {
+      clearTimeout(timer);
+      setTesting(false);
+    }
+  };
 
   const handleSaveUrl = async () => {
     await setCustomApiBaseUrl(urlDraft);
     setSheetOpen(false);
     onRetry?.();
+  };
+
+  const handleAutoDetect = async () => {
+    const auto = await setCustomApiBaseUrl(null);
+    setUrlDraft(auto);
+    await handleTest(auto);
   };
 
   return (
@@ -56,6 +93,7 @@ export function ConnectionBanner({ message, onRetry }: ConnectionBannerProps) {
             size="teacher"
             onPress={() => {
               setUrlDraft(getApiBaseUrl());
+              setTestResult(null);
               setSheetOpen(true);
             }}
             leftIcon={<Server size={16} color={colors.textSecondaryCard} />}
@@ -67,18 +105,52 @@ export function ConnectionBanner({ message, onRetry }: ConnectionBannerProps) {
       <BottomSheet
         visible={sheetOpen}
         title="Endereço do Servidor ClarIA"
-        subtitle="Informe a URL do claria-backend na rede local (ex.: http://192.168.1.10:8000)."
+        subtitle="Informe o IP do computador onde o claria-backend está rodando (ex.: http://192.168.0.7:8000)."
         onClose={() => setSheetOpen(false)}
       >
         <Input
           label="URL do Backend"
           value={urlDraft}
-          onChangeText={setUrlDraft}
-          placeholder="http://localhost:8000"
+          onChangeText={(text) => {
+            setUrlDraft(text);
+            setTestResult(null);
+          }}
+          placeholder="http://192.168.0.7:8000"
           autoCapitalize="none"
           keyboardType="url"
         />
-        <Button label="Salvar e reconectar" onPress={handleSaveUrl} fullWidth />
+
+        {testResult ? (
+          <View style={testResult.ok ? styles.okBox : styles.warnBox}>
+            {testResult.ok ? <Check size={16} color={colors.statusEmeraldText} /> : null}
+            <Text
+              style={[
+                testResult.ok ? styles.okText : styles.warnText,
+                { fontFamily: bodyFont('medium'), fontSize: scaleFont(13) },
+              ]}
+            >
+              {testResult.text}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.sheetActions}>
+          <Button
+            label="Testar"
+            variant="surface"
+            onPress={() => void handleTest(urlDraft)}
+            loading={testing}
+            style={styles.halfBtn}
+          />
+          <Button
+            label="Auto-detectar"
+            variant="outlineCyan"
+            onPress={() => void handleAutoDetect()}
+            style={styles.halfBtn}
+          />
+        </View>
+
+        <Button label="Salvar e reconectar" onPress={() => void handleSaveUrl()} fullWidth />
       </BottomSheet>
     </>
   );
@@ -111,5 +183,37 @@ const styles = StyleSheet.create({
   actionBtn: {
     minHeight: 42,
     paddingHorizontal: spacing.md,
+  },
+  sheetActions: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  halfBtn: {
+    flex: 1,
+  },
+  okBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: radii.md,
+    backgroundColor: colors.statusEmeraldSoft,
+    borderWidth: 1,
+    borderColor: colors.statusEmeraldBorder,
+  },
+  okText: {
+    flex: 1,
+    color: colors.statusEmeraldText,
+  },
+  warnBox: {
+    padding: spacing.sm,
+    borderRadius: radii.md,
+    backgroundColor: colors.statusAmberSoft,
+    borderWidth: 1,
+    borderColor: colors.statusAmberBorder,
+  },
+  warnText: {
+    color: colors.statusAmberText,
+    lineHeight: 19,
   },
 });

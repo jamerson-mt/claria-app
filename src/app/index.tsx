@@ -15,7 +15,12 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAuth } from '@/features/auth/AuthContext';
-import { getApiBaseUrl, setCustomApiBaseUrl } from '@/services/config';
+import {
+  getApiBaseUrl,
+  normalizeApiUrl,
+  resolveDefaultApiUrl,
+  setCustomApiBaseUrl,
+} from '@/services/config';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
 
@@ -25,6 +30,8 @@ export default function HomeScreen() {
 
   const [serverSheetOpen, setServerSheetOpen] = useState(false);
   const [serverUrlDraft, setServerUrlDraft] = useState(getApiBaseUrl());
+  const [serverFeedback, setServerFeedback] = useState<string | null>(null);
+  const [testingServer, setTestingServer] = useState(false);
 
   const handleOpenStudent = () => {
     router.push('/student');
@@ -46,9 +53,38 @@ export default function HomeScreen() {
     router.push('/admin/login');
   };
 
+  const handleTestServer = async (rawUrl: string) => {
+    const target = normalizeApiUrl(rawUrl) || resolveDefaultApiUrl();
+    setTestingServer(true);
+    setServerFeedback(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`${target}/health`, { signal: controller.signal });
+      setServerFeedback(
+        res.ok
+          ? `Conectado com sucesso em ${target}`
+          : `Servidor respondeu HTTP ${res.status}.`
+      );
+    } catch {
+      setServerFeedback(
+        `Sem resposta de ${target}. Confira Wi-Fi e Firewall da porta 8000 no PC.`
+      );
+    } finally {
+      clearTimeout(timer);
+      setTestingServer(false);
+    }
+  };
+
   const handleSaveServer = async () => {
     await setCustomApiBaseUrl(serverUrlDraft);
     setServerSheetOpen(false);
+  };
+
+  const handleAutoServer = async () => {
+    const resolved = await setCustomApiBaseUrl(null);
+    setServerUrlDraft(resolved);
+    await handleTestServer(resolved);
   };
 
   return (
@@ -191,6 +227,7 @@ export default function HomeScreen() {
           <Pressable
             onPress={() => {
               setServerUrlDraft(getApiBaseUrl());
+              setServerFeedback(null);
               setServerSheetOpen(true);
             }}
             accessibilityRole="button"
@@ -213,18 +250,37 @@ export default function HomeScreen() {
       <BottomSheet
         visible={serverSheetOpen}
         title="Servidor ClarIA"
-        subtitle="Defina a URL do claria-backend (útil ao testar no celular pela rede Wi-Fi local)."
+        subtitle="Detectado automaticamente na rede local ou informe manualmente o IP do PC."
         onClose={() => setServerSheetOpen(false)}
       >
         <Input
           label="Endereço da API"
           value={serverUrlDraft}
-          onChangeText={setServerUrlDraft}
-          placeholder="http://localhost:8000"
+          onChangeText={(text) => {
+            setServerUrlDraft(text);
+            setServerFeedback(null);
+          }}
+          placeholder="http://192.168.0.10:8000"
           autoCapitalize="none"
           keyboardType="url"
+          warningMessage={serverFeedback}
         />
-        <Button label="Salvar endereço" onPress={handleSaveServer} fullWidth />
+        <View style={styles.serverRow}>
+          <Button
+            label="Testar"
+            variant="surface"
+            onPress={() => void handleTestServer(serverUrlDraft)}
+            loading={testingServer}
+            style={styles.serverHalfBtn}
+          />
+          <Button
+            label="Auto-detectar"
+            variant="outlineCyan"
+            onPress={() => void handleAutoServer()}
+            style={styles.serverHalfBtn}
+          />
+        </View>
+        <Button label="Salvar endereço" onPress={() => void handleSaveServer()} fullWidth />
       </BottomSheet>
     </ScreenContainer>
   );
@@ -342,6 +398,13 @@ const styles = StyleSheet.create({
   },
   serverChipText: {
     color: colors.textSecondary,
+  },
+  serverRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  serverHalfBtn: {
+    flex: 1,
   },
   pressed: {
     opacity: 0.85,
