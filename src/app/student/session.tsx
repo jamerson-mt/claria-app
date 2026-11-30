@@ -43,6 +43,8 @@ export default function StudentSessionScreen() {
   const studentId = student?.id ?? null;
 
   const planEntryRef = useRef(planAndRecordScreenEntry);
+  const autoListenRef = useRef<() => void>(() => {});
+  const cancelVoiceRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     planEntryRef.current = planAndRecordScreenEntry;
   }, [planAndRecordScreenEntry]);
@@ -61,7 +63,11 @@ export default function StudentSessionScreen() {
       let active = true;
 
       void planEntryRef.current('session').then((plan) => {
-        if (!active || !plan.shouldSpeak) return;
+        if (!active) return;
+        if (!plan.shouldSpeak) {
+          autoListenRef.current();
+          return;
+        }
         void speakPtBr(plan.text, {
           studentId,
           cues: plan.cues,
@@ -69,7 +75,10 @@ export default function StudentSessionScreen() {
             if (active) setSpotlight(target);
           },
           onDone: () => {
-            if (active) setSpotlight(null);
+            if (active) {
+              setSpotlight(null);
+              autoListenRef.current();
+            }
           },
         });
       });
@@ -77,6 +86,7 @@ export default function StudentSessionScreen() {
       return () => {
         active = false;
         setSpotlight(null);
+        void cancelVoiceRef.current();
         void stopSpeaking();
       };
     }, [studentId])
@@ -184,6 +194,12 @@ export default function StudentSessionScreen() {
       return {};
     },
   });
+
+  const { cancelListening, scheduleAutoListen } = voice;
+  useEffect(() => {
+    autoListenRef.current = () => scheduleAutoListen(500);
+    cancelVoiceRef.current = cancelListening;
+  }, [cancelListening, scheduleAutoListen]);
 
   if (!student || !tabletStatus) {
     return null;

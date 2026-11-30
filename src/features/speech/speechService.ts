@@ -50,6 +50,11 @@ let activeNativePlayer: AudioPlayer | null = null;
 let activeNativeSub: { remove: () => void } | null = null;
 let activeFallbackTimer: ReturnType<typeof setInterval> | null = null;
 let activeHighlightReset: (() => void) | null = null;
+let speakingInProgress = false;
+
+export function isSpeakingNow(): boolean {
+  return speakingInProgress;
+}
 
 export function normalizePtBrPronunciation(text: string): string {
   return text
@@ -199,6 +204,7 @@ function cleanupNativePlayer(): void {
 
 export async function stopSpeaking(): Promise<void> {
   speechToken += 1;
+  speakingInProgress = false;
 
   cleanupWebRaf();
   cleanupFallbackTimer();
@@ -493,22 +499,29 @@ export async function speakPtBr(text: string, options: SpeakOptions = {}): Promi
 
   await stopSpeaking();
   const token = speechToken;
+  speakingInProgress = true;
   const rate = options.rate ?? DEFAULT_EJA_SPEECH_RATE;
   const timeline = buildCueTimeline(clean, options.cues);
 
-  options.onLoading?.();
-  const neuralUrl = await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
-  if (token !== speechToken) return;
+  try {
+    options.onLoading?.();
+    const neuralUrl = await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
+    if (token !== speechToken) return;
 
-  if (neuralUrl) {
-    const played = await playRemoteAudioUrl(neuralUrl, token, timeline, options);
-    if (played || token !== speechToken) {
-      return;
+    if (neuralUrl) {
+      const played = await playRemoteAudioUrl(neuralUrl, token, timeline, options);
+      if (played || token !== speechToken) {
+        return;
+      }
+      preparedAudioCache.delete(buildCacheKey(clean, rate));
     }
-    preparedAudioCache.delete(buildCacheKey(clean, rate));
-  }
 
-  await speakWithDeviceFallback(clean, token, timeline, options);
+    await speakWithDeviceFallback(clean, token, timeline, options);
+  } finally {
+    if (token === speechToken) {
+      speakingInProgress = false;
+    }
+  }
 }
 
 export async function playAgentSpeech(
@@ -521,18 +534,25 @@ export async function playAgentSpeech(
 
   await stopSpeaking();
   const token = speechToken;
+  speakingInProgress = true;
   const timeline = buildCueTimeline(speech.text, options.cues);
 
-  if (isRealNeuralAudio(speech) && speech.audio_url) {
-    const fullUrl = resolveFullAudioUrl(speech.audio_url);
-    const played = await playRemoteAudioUrl(fullUrl, token, timeline, options);
-    if (played || token !== speechToken) {
-      return;
+  try {
+    if (isRealNeuralAudio(speech) && speech.audio_url) {
+      const fullUrl = resolveFullAudioUrl(speech.audio_url);
+      const played = await playRemoteAudioUrl(fullUrl, token, timeline, options);
+      if (played || token !== speechToken) {
+        return;
+      }
+    }
+
+    await speakWithDeviceFallback(speech.text, token, timeline, {
+      ...options,
+      rate: speech.rate || options.rate || DEFAULT_EJA_SPEECH_RATE,
+    });
+  } finally {
+    if (token === speechToken) {
+      speakingInProgress = false;
     }
   }
-
-  await speakWithDeviceFallback(speech.text, token, timeline, {
-    ...options,
-    rate: speech.rate || options.rate || DEFAULT_EJA_SPEECH_RATE,
-  });
 }

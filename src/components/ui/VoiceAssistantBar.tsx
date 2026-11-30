@@ -1,4 +1,4 @@
-import { Mic, Square, Volume2, X } from 'lucide-react-native';
+import { Mic, SendHorizontal, Volume2, X } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -42,22 +42,26 @@ export function VoiceAssistantBar({
   const { colors, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const isRecording = phase === 'recording';
+  const isListening = phase === 'listening';
+  const isSpeech = phase === 'speech';
+  const isCapturing = isListening || isSpeech;
   const isProcessing = phase === 'processing';
   const isSpeaking = phase === 'speaking';
   const isError = phase === 'error';
 
-  const label = isRecording
-    ? 'Ouvindo... toque para enviar'
-    : isProcessing
-      ? 'Entendendo sua fala...'
-      : isSpeaking
-        ? 'ClarIA falando... toque para responder'
-        : isError
-          ? 'Tentar falar novamente'
-          : 'Falar com a ClarIA';
+  const label = isSpeech
+    ? 'Ouvindo você...'
+    : isListening
+      ? 'Escutando... pode falar'
+      : isProcessing
+        ? 'Entendendo sua fala...'
+        : isSpeaking
+          ? 'ClarIA falando... toque para responder'
+          : isError
+            ? 'Tentar falar novamente'
+            : 'Falar com a ClarIA';
 
-  const useSolidAccent = isRecording || (emphasized && phase === 'idle');
+  const useSolidAccent = isSpeech || (emphasized && phase === 'idle');
 
   return (
     <View style={styles.wrapper}>
@@ -81,10 +85,11 @@ export function VoiceAssistantBar({
           disabled={isProcessing}
           accessibilityRole="button"
           accessibilityLabel={label}
-          accessibilityState={{ busy: isProcessing, selected: isRecording }}
+          accessibilityState={{ busy: isProcessing, selected: isCapturing }}
           style={({ pressed }) => [
             styles.mainButton,
             useSolidAccent && styles.mainButtonSolid,
+            isListening && styles.mainButtonListening,
             isSpeaking && styles.mainButtonSpeaking,
             isError && styles.mainButtonError,
             pressed && !isProcessing && styles.pressed,
@@ -94,14 +99,15 @@ export function VoiceAssistantBar({
             style={[
               styles.iconCircle,
               useSolidAccent && styles.iconCircleSolid,
+              isListening && styles.iconCircleListening,
               isSpeaking && styles.iconCircleSpeaking,
               isError && styles.iconCircleError,
             ]}
           >
             {isProcessing ? (
               <ActivityIndicator size="small" color={colors.accentCyan} />
-            ) : isRecording ? (
-              <Square size={18} color={colors.accentCyan} fill={colors.accentCyan} />
+            ) : isSpeech ? (
+              <SendHorizontal size={19} color={colors.accentCyan} />
             ) : isSpeaking ? (
               <Volume2 size={20} color={colors.accentInk} />
             ) : (
@@ -110,9 +116,11 @@ export function VoiceAssistantBar({
                 color={
                   useSolidAccent
                     ? colors.accentCyan
-                    : isError
-                      ? colors.statusAmberText
-                      : colors.accentCyan
+                    : isListening
+                      ? colors.accentInk
+                      : isError
+                        ? colors.statusAmberText
+                        : colors.accentCyan
                 }
               />
             )}
@@ -129,12 +137,13 @@ export function VoiceAssistantBar({
             {label}
           </Text>
 
-          {isRecording ? (
+          {isCapturing ? (
             <View style={styles.liveRight}>
               <View style={styles.waveRow} accessible={false}>
                 {WAVE_WEIGHTS.map((weight, idx) => {
-                  const boosted = Math.min(1, 0.22 + audioLevel * 0.95 * weight);
-                  const barHeight = Math.round(8 + boosted * 18);
+                  const floor = isSpeech ? 0.28 : 0.14;
+                  const boosted = Math.min(1, floor + audioLevel * 0.95 * weight);
+                  const barHeight = Math.round(7 + boosted * 18);
                   return (
                     <View
                       key={idx}
@@ -142,7 +151,9 @@ export function VoiceAssistantBar({
                         styles.waveBar,
                         {
                           height: barHeight,
-                          backgroundColor: colors.accentInk,
+                          backgroundColor: useSolidAccent
+                            ? colors.accentInk
+                            : colors.accentCyan,
                         },
                       ]}
                     />
@@ -152,6 +163,7 @@ export function VoiceAssistantBar({
               <Text
                 style={[
                   styles.timerText,
+                  !useSolidAccent && styles.timerTextListening,
                   { fontFamily: bodyFont('semibold'), fontSize: scaleFont(13) },
                 ]}
               >
@@ -161,11 +173,11 @@ export function VoiceAssistantBar({
           ) : null}
         </Pressable>
 
-        {isRecording && onCancel ? (
+        {isCapturing && onCancel ? (
           <Pressable
             onPress={onCancel}
             accessibilityRole="button"
-            accessibilityLabel="Cancelar gravação de voz"
+            accessibilityLabel="Parar de escutar agora"
             style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
           >
             <X size={20} color={colors.textPrimary} />
@@ -215,6 +227,11 @@ const createStyles = (c: ColorPalette) =>
       backgroundColor: c.accentCyan,
       borderColor: c.accentCyan,
     },
+    mainButtonListening: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
+      borderWidth: 2,
+    },
     mainButtonSpeaking: {
       backgroundColor: c.accentCyanSoft,
       borderColor: c.accentCyan,
@@ -233,6 +250,9 @@ const createStyles = (c: ColorPalette) =>
     },
     iconCircleSolid: {
       backgroundColor: c.accentInk,
+    },
+    iconCircleListening: {
+      backgroundColor: c.accentCyan,
     },
     iconCircleSpeaking: {
       backgroundColor: c.accentCyan,
@@ -265,6 +285,9 @@ const createStyles = (c: ColorPalette) =>
     timerText: {
       color: c.accentInk,
       fontVariant: ['tabular-nums'],
+    },
+    timerTextListening: {
+      color: c.accentCyan,
     },
     cancelBtn: {
       width: touchTargets.student,

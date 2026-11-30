@@ -40,6 +40,8 @@ export default function StudentWelcomeScreen() {
   const studentId = student?.id ?? null;
 
   const planEntryRef = useRef(planAndRecordScreenEntry);
+  const autoListenRef = useRef<() => void>(() => {});
+  const cancelVoiceRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     planEntryRef.current = planAndRecordScreenEntry;
   }, [planAndRecordScreenEntry]);
@@ -58,7 +60,11 @@ export default function StudentWelcomeScreen() {
       let active = true;
 
       void planEntryRef.current('welcome').then((plan) => {
-        if (!active || !plan.shouldSpeak) return;
+        if (!active) return;
+        if (!plan.shouldSpeak) {
+          autoListenRef.current();
+          return;
+        }
         void speakPtBr(plan.text, {
           studentId,
           cues: plan.cues,
@@ -72,6 +78,7 @@ export default function StudentWelcomeScreen() {
             if (active) {
               setIsSpeaking(false);
               setSpotlight(null);
+              autoListenRef.current();
             }
           },
         });
@@ -81,6 +88,7 @@ export default function StudentWelcomeScreen() {
         active = false;
         setIsSpeaking(false);
         setSpotlight(null);
+        void cancelVoiceRef.current();
         void stopSpeaking();
       };
     }, [studentId])
@@ -171,6 +179,12 @@ export default function StudentWelcomeScreen() {
       return {};
     },
   });
+
+  const { cancelListening, scheduleAutoListen } = voice;
+  useEffect(() => {
+    autoListenRef.current = () => scheduleAutoListen(500);
+    cancelVoiceRef.current = cancelListening;
+  }, [cancelListening, scheduleAutoListen]);
 
   if (!student || !tabletStatus) {
     return null;

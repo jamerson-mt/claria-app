@@ -66,6 +66,8 @@ export default function StudentCalibrationScreen() {
   const hasStudent = Boolean(student);
 
   const planEntryRef = useRef(planAndRecordScreenEntry);
+  const autoListenRef = useRef<() => void>(() => {});
+  const cancelVoiceRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     planEntryRef.current = planAndRecordScreenEntry;
   }, [planAndRecordScreenEntry]);
@@ -85,7 +87,11 @@ export default function StudentCalibrationScreen() {
       let active = true;
 
       void planEntryRef.current('calibration').then((plan) => {
-        if (!active || !plan.shouldSpeak) return;
+        if (!active) return;
+        if (!plan.shouldSpeak) {
+          autoListenRef.current();
+          return;
+        }
         void speakPtBr(plan.text, {
           studentId,
           cues: plan.cues,
@@ -93,7 +99,10 @@ export default function StudentCalibrationScreen() {
             if (active) setSpotlight(target);
           },
           onDone: () => {
-            if (active) setSpotlight(null);
+            if (active) {
+              setSpotlight(null);
+              autoListenRef.current();
+            }
           },
         });
       });
@@ -101,6 +110,7 @@ export default function StudentCalibrationScreen() {
       return () => {
         active = false;
         setSpotlight(null);
+        void cancelVoiceRef.current();
         if (!handoffSpeechToSessionRef.current) {
           void stopSpeaking();
         }
@@ -321,6 +331,12 @@ export default function StudentCalibrationScreen() {
   useEffect(() => {
     handleFinishRef.current = handleFinish;
   });
+
+  const { cancelListening, scheduleAutoListen } = voice;
+  useEffect(() => {
+    autoListenRef.current = () => scheduleAutoListen(500);
+    cancelVoiceRef.current = cancelListening;
+  }, [cancelListening, scheduleAutoListen]);
 
   if (!student) {
     return null;
