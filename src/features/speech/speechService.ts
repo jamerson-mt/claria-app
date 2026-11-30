@@ -23,6 +23,7 @@ interface CachedPreparedAudio {
 }
 
 const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_EJA_SPEECH_RATE = 0.88;
 const preparedAudioCache = new Map<string, CachedPreparedAudio>();
 
 let speechToken = 0;
@@ -32,7 +33,8 @@ let activeNativePlayer: AudioPlayer | null = null;
 let activeNativeSub: { remove: () => void } | null = null;
 
 function buildCacheKey(text: string, rate: number): string {
-  return `${getApiBaseUrl()}|${rate.toFixed(2)}|${text.trim()}`;
+  const normalized = text.trim().replace(/\s+/g, ' ').toLowerCase();
+  return `${getApiBaseUrl()}|${rate.toFixed(2)}|${normalized}`;
 }
 
 function isRealNeuralAudio(speech: SpeechPayload | null | undefined): speech is SpeechPayload {
@@ -196,7 +198,7 @@ async function speakWithDeviceFallback(
   options: SpeakOptions
 ): Promise<void> {
   if (token !== speechToken) return;
-  const rate = options.rate ?? 0.9;
+  const rate = options.rate ?? DEFAULT_EJA_SPEECH_RATE;
 
   return new Promise<void>((resolve) => {
     let settled = false;
@@ -263,7 +265,7 @@ export async function preloadSpeech(
 ): Promise<void> {
   const clean = text.trim();
   if (!clean) return;
-  const rate = options.rate ?? 0.9;
+  const rate = options.rate ?? DEFAULT_EJA_SPEECH_RATE;
   await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
 }
 
@@ -280,7 +282,7 @@ export async function speakPtBr(text: string, options: SpeakOptions = {}): Promi
 
   await stopSpeaking();
   const token = speechToken;
-  const rate = options.rate ?? 0.9;
+  const rate = options.rate ?? DEFAULT_EJA_SPEECH_RATE;
 
   options.onLoading?.();
   const neuralUrl = await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
@@ -322,6 +324,6 @@ export async function playAgentSpeech(
 
   await speakWithDeviceFallback(speech.text, token, {
     ...options,
-    rate: speech.rate || options.rate || 0.9,
+    rate: speech.rate || options.rate || DEFAULT_EJA_SPEECH_RATE,
   });
 }
