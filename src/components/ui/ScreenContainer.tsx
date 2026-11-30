@@ -8,7 +8,8 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, spacing } from '@/theme/tokens';
+import { useClarIATheme } from '@/theme/ThemeContext';
+import { spacing } from '@/theme/tokens';
 
 interface ScreenContainerProps {
   children: React.ReactNode;
@@ -25,6 +26,7 @@ export function ScreenContainer({
   centered = false,
   contentStyle,
 }: ScreenContainerProps) {
+  const { colors } = useClarIATheme();
   const innerStyle: ViewStyle[] = [
     styles.inner,
     { maxWidth },
@@ -33,7 +35,10 @@ export function ScreenContainer({
   ].filter(Boolean) as ViewStyle[];
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
+    <SafeAreaView
+      style={[styles.safeArea, { backgroundColor: colors.bgCanvas }]}
+      edges={['top', 'bottom', 'left', 'right']}
+    >
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -63,7 +68,6 @@ export function ScreenContainer({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: colors.bgCanvas,
   },
   flex: {
     flex: 1,

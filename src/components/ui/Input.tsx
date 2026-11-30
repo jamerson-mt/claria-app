@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,7 +8,7 @@ import {
   type ReturnKeyTypeOptions,
 } from 'react-native';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing } from '@/theme/tokens';
+import { radii, spacing, type ColorPalette } from '@/theme/tokens';
 
 interface InputProps {
   label: string;
@@ -37,7 +37,8 @@ export function Input({
   returnKeyType = 'done',
   onSubmitEditing,
 }: InputProps) {
-  const { bodyFont, scaleFont } = useClarIATheme();
+  const { colors, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const hasWarning = Boolean(warningMessage);
 
   return (
@@ -101,42 +102,43 @@ export function Input({
   );
 }
 
-const styles = StyleSheet.create({
-  field: {
-    gap: spacing.xs,
-  },
-  labelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  label: {
-    color: colors.textPrimary,
-  },
-  helperTag: {
-    letterSpacing: 0.1,
-  },
-  requiredTag: {
-    color: colors.accentCyan,
-  },
-  optionalTag: {
-    color: colors.textSecondary,
-  },
-  input: {
-    minHeight: 52,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderMedium,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    color: colors.textPrimary,
-  },
-  inputWarning: {
-    borderColor: colors.statusAmber,
-  },
-  warningText: {
-    color: colors.statusAmberText,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    field: {
+      gap: spacing.xs,
+    },
+    labelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    label: {
+      color: c.textPrimary,
+    },
+    helperTag: {
+      letterSpacing: 0.1,
+    },
+    requiredTag: {
+      color: c.accentCyan,
+    },
+    optionalTag: {
+      color: c.textSecondary,
+    },
+    input: {
+      minHeight: 52,
+      borderRadius: radii.md,
+      backgroundColor: c.bgSurfaceSubtle,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      color: c.textPrimary,
+    },
+    inputWarning: {
+      borderColor: c.statusAmber,
+    },
+    warningText: {
+      color: c.statusAmberText,
+    },
+  });

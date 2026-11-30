@@ -21,11 +21,11 @@ import type { LiveClassSessionResponse, StudentResponse } from '@/features/acces
 import { useAuth } from '@/features/auth/AuthContext';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import {
-  colors,
   DIFFICULTY_SIGNALS,
   radii,
   spacing,
   touchTargets,
+  type ColorPalette,
 } from '@/theme/tokens';
 
 const POLL_INTERVAL_MS = 2500;
@@ -47,7 +47,8 @@ function formatTodayLabel(): string {
 export default function TeacherLiveClassScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { token } = useAuth();
-  const { displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [session, setSession] = useState<LiveClassSessionResponse | null>(null);
   const [selectedPairingId, setSelectedPairingId] = useState<string | null>(null);
@@ -56,7 +57,6 @@ export default function TeacherLiveClassScreen() {
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Bottom Sheet de Dificuldades / Sinais iniciais para a IA
   const [editingStudent, setEditingStudent] = useState<StudentResponse | null>(null);
   const [draftDifficulties, setDraftDifficulties] = useState<string[]>([]);
   const [customSignal, setCustomSignal] = useState('');
@@ -70,7 +70,6 @@ export default function TeacherLiveClassScreen() {
       const data = await accessApi.getLiveClassroom(id, token);
       setSession(data);
       setError(null);
-      // Limpa seleção se o tablet selecionado não estiver mais na fila
       setSelectedPairingId((current) => {
         if (!current) return null;
         return data.waiting_tablets.some((t) => t.pairing_id === current) ? current : null;
@@ -217,7 +216,6 @@ export default function TeacherLiveClassScreen() {
   return (
     <ScreenContainer scroll maxWidth={560}>
       <View style={styles.root}>
-        {/* Cabeçalho de uma mão */}
         <View style={styles.header}>
           <Pressable
             onPress={() => router.back()}
@@ -269,7 +267,6 @@ export default function TeacherLiveClassScreen() {
           </View>
         ) : session ? (
           <>
-            {/* BLOCO 1 — TABLETS AGUARDANDO NA SALA */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionEyebrow, { fontFamily: bodyFont('semibold') }]}>
@@ -334,7 +331,6 @@ export default function TeacherLiveClassScreen() {
                 </View>
               )}
 
-              {/* Barra de instrução contextual */}
               {selectedTablet ? (
                 <View style={styles.instructionBar} accessibilityLiveRegion="polite">
                   <Text
@@ -370,7 +366,6 @@ export default function TeacherLiveClassScreen() {
               ) : null}
             </View>
 
-            {/* BLOCO 2 — ALUNOS MATRICULADOS NA TURMA */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionEyebrow, { fontFamily: bodyFont('semibold') }]}>
@@ -398,7 +393,6 @@ export default function TeacherLiveClassScreen() {
                         isPaired && styles.studentCardPaired,
                       ]}
                     >
-                      {/* Área principal de toque (para liberar tablet quando não pareado) */}
                       <Pressable
                         onPress={() => {
                           if (!isPaired) {
@@ -466,7 +460,6 @@ export default function TeacherLiveClassScreen() {
                         </View>
                       </Pressable>
 
-                      {/* Rodapé de ações do aluno */}
                       <View style={styles.studentFooter}>
                         <Pressable
                           onPress={() => openDifficultiesSheet(student)}
@@ -501,9 +494,7 @@ export default function TeacherLiveClassScreen() {
                             disabled={isBusy}
                             style={({ pressed }) => [styles.pairCueBtn, pressed && styles.pressed]}
                           >
-                            <Text
-                              style={[styles.pairCueText, { fontFamily: bodyFont('bold') }]}
-                            >
+                            <Text style={[styles.pairCueText, { fontFamily: bodyFont('bold') }]}>
                               {isBusy ? 'Liberando...' : `Liberar ${selectedTablet?.code} →`}
                             </Text>
                           </Pressable>
@@ -518,7 +509,6 @@ export default function TeacherLiveClassScreen() {
         ) : null}
       </View>
 
-      {/* BOTTOM SHEET — ADICIONAR / EDITAR DIFICULDADES DO ALUNO */}
       <BottomSheet
         visible={Boolean(editingStudent)}
         title={
@@ -595,298 +585,299 @@ export default function TeacherLiveClassScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    gap: spacing.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: touchTargets.teacher,
-  },
-  backBtn: {
-    minHeight: touchTargets.teacher,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  backText: {
-    color: colors.textSecondaryCard,
-    fontSize: 14,
-  },
-  titleBlock: {
-    gap: 4,
-  },
-  classTitle: {
-    color: colors.textPrimary,
-    letterSpacing: -0.5,
-  },
-  dateMeta: {
-    color: colors.textSecondary,
-  },
-  centerBox: {
-    paddingVertical: spacing.xxxl,
-    alignItems: 'center',
-  },
-  section: {
-    gap: spacing.sm,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  sectionEyebrow: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    letterSpacing: 1,
-  },
-  liveTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  liveTagText: {
-    color: colors.statusEmeraldText,
-    fontSize: 12,
-  },
-  rosterHint: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    flexShrink: 1,
-    textAlign: 'right',
-  },
-  emptyQueueCard: {
-    padding: spacing.md,
-  },
-  emptyQueueText: {
-    color: colors.textSecondaryCard,
-    lineHeight: 21,
-  },
-  chipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  waitingChip: {
-    minWidth: 84,
-    minHeight: 54,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.lg,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1.5,
-    borderColor: colors.borderMedium,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  waitingChipSelected: {
-    backgroundColor: colors.accentCyanSoft,
-    borderColor: colors.accentCyan,
-  },
-  waitingChipDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: colors.statusAmber,
-  },
-  waitingChipDotSelected: {
-    backgroundColor: colors.accentCyan,
-  },
-  waitingChipCode: {
-    color: colors.textPrimary,
-    fontSize: 22,
-    fontVariant: ['tabular-nums'],
-  },
-  waitingChipCodeSelected: {
-    color: colors.accentCyan,
-  },
-  instructionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.accentCyanSoft,
-    borderWidth: 1,
-    borderColor: colors.accentCyanBorder,
-  },
-  instructionText: {
-    flex: 1,
-    color: colors.textPrimary,
-    lineHeight: 20,
-  },
-  cancelChipBtn: {
-    minHeight: 36,
-    paddingHorizontal: spacing.sm,
-    justifyContent: 'center',
-  },
-  cancelChipText: {
-    color: colors.accentCyan,
-    fontSize: 13,
-  },
-  instructionBarAmber: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.statusAmberSoft,
-    borderWidth: 1,
-    borderColor: colors.statusAmberBorder,
-  },
-  instructionTextAmber: {
-    color: colors.statusAmberText,
-    lineHeight: 20,
-  },
-  rosterList: {
-    gap: spacing.sm + 2,
-  },
-  studentCard: {
-    backgroundColor: colors.bgSurface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    overflow: 'hidden',
-  },
-  studentCardReady: {
-    borderColor: colors.accentCyanBorder,
-  },
-  studentCardPaired: {
-    borderColor: colors.statusEmeraldBorder,
-  },
-  studentMainPress: {
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  studentTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  studentName: {
-    color: colors.textPrimary,
-    letterSpacing: -0.2,
-  },
-  tagsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  metaTag: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
-  metaTagText: {
-    color: colors.textSecondaryCard,
-    fontSize: 12,
-  },
-  noDiffHint: {
-    color: colors.textSecondary,
-    fontSize: 12,
-  },
-  studentFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    backgroundColor: colors.bgSurfaceSubtle,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
-  },
-  diffBtn: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.xs,
-  },
-  diffBtnText: {
-    color: colors.textSecondaryCard,
-    fontSize: 13,
-  },
-  unlinkBtn: {
-    minHeight: 40,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radii.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  unlinkBtnText: {
-    color: colors.statusAmberText,
-    fontSize: 13,
-  },
-  pairCueBtn: {
-    minHeight: 40,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    backgroundColor: colors.accentCyan,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pairCueText: {
-    color: colors.accentInk,
-    fontSize: 13,
-  },
-  signalGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs + 2,
-  },
-  signalChip: {
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderMedium,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  signalChipActive: {
-    backgroundColor: colors.accentCyanSoft,
-    borderColor: colors.accentCyan,
-  },
-  signalChipText: {
-    color: colors.textSecondaryCard,
-    fontSize: 14,
-  },
-  signalChipTextActive: {
-    color: colors.accentCyan,
-  },
-  customRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.xs,
-  },
-  customInputWrap: {
-    flex: 1,
-  },
-  addCustomBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderMedium,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pressed: {
-    opacity: 0.84,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    root: {
+      gap: spacing.lg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: touchTargets.teacher,
+    },
+    backBtn: {
+      minHeight: touchTargets.teacher,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    backText: {
+      color: c.textSecondaryCard,
+      fontSize: 14,
+    },
+    titleBlock: {
+      gap: 4,
+    },
+    classTitle: {
+      color: c.textPrimary,
+      letterSpacing: -0.5,
+    },
+    dateMeta: {
+      color: c.textSecondary,
+    },
+    centerBox: {
+      paddingVertical: spacing.xxxl,
+      alignItems: 'center',
+    },
+    section: {
+      gap: spacing.sm,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    sectionEyebrow: {
+      color: c.textSecondary,
+      fontSize: 12,
+      letterSpacing: 1,
+    },
+    liveTag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    liveTagText: {
+      color: c.statusEmeraldText,
+      fontSize: 12,
+    },
+    rosterHint: {
+      color: c.textSecondary,
+      fontSize: 12,
+      flexShrink: 1,
+      textAlign: 'right',
+    },
+    emptyQueueCard: {
+      padding: spacing.md,
+    },
+    emptyQueueText: {
+      color: c.textSecondaryCard,
+      lineHeight: 21,
+    },
+    chipsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    waitingChip: {
+      minWidth: 84,
+      minHeight: 54,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.lg,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1.5,
+      borderColor: c.borderMedium,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+    },
+    waitingChipSelected: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
+    },
+    waitingChipDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: c.statusAmber,
+    },
+    waitingChipDotSelected: {
+      backgroundColor: c.accentCyan,
+    },
+    waitingChipCode: {
+      color: c.textPrimary,
+      fontSize: 22,
+      fontVariant: ['tabular-nums'],
+    },
+    waitingChipCodeSelected: {
+      color: c.accentCyan,
+    },
+    instructionBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.md,
+      backgroundColor: c.accentCyanSoft,
+      borderWidth: 1,
+      borderColor: c.accentCyanBorder,
+    },
+    instructionText: {
+      flex: 1,
+      color: c.textPrimary,
+      lineHeight: 20,
+    },
+    cancelChipBtn: {
+      minHeight: 36,
+      paddingHorizontal: spacing.sm,
+      justifyContent: 'center',
+    },
+    cancelChipText: {
+      color: c.accentCyan,
+      fontSize: 13,
+    },
+    instructionBarAmber: {
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.md,
+      backgroundColor: c.statusAmberSoft,
+      borderWidth: 1,
+      borderColor: c.statusAmberBorder,
+    },
+    instructionTextAmber: {
+      color: c.statusAmberText,
+      lineHeight: 20,
+    },
+    rosterList: {
+      gap: spacing.sm + 2,
+    },
+    studentCard: {
+      backgroundColor: c.bgSurface,
+      borderRadius: radii.lg,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      overflow: 'hidden',
+    },
+    studentCardReady: {
+      borderColor: c.accentCyanBorder,
+    },
+    studentCardPaired: {
+      borderColor: c.statusEmeraldBorder,
+    },
+    studentMainPress: {
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    studentTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+    },
+    studentName: {
+      color: c.textPrimary,
+      letterSpacing: -0.2,
+    },
+    tagsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+    },
+    metaTag: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: radii.pill,
+      backgroundColor: c.neutralTint,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+    },
+    metaTagText: {
+      color: c.textSecondaryCard,
+      fontSize: 12,
+    },
+    noDiffHint: {
+      color: c.textSecondary,
+      fontSize: 12,
+    },
+    studentFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs + 2,
+      backgroundColor: c.bgSurfaceSubtle,
+      borderTopWidth: 1,
+      borderTopColor: c.borderSubtle,
+    },
+    diffBtn: {
+      minHeight: 40,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: spacing.xs,
+    },
+    diffBtnText: {
+      color: c.textSecondaryCard,
+      fontSize: 13,
+    },
+    unlinkBtn: {
+      minHeight: 40,
+      paddingHorizontal: spacing.sm,
+      borderRadius: radii.sm,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    unlinkBtnText: {
+      color: c.statusAmberText,
+      fontSize: 13,
+    },
+    pairCueBtn: {
+      minHeight: 40,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.accentCyan,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pairCueText: {
+      color: c.accentInk,
+      fontSize: 13,
+    },
+    signalGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.xs + 2,
+    },
+    signalChip: {
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurfaceSubtle,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    signalChipActive: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
+    },
+    signalChipText: {
+      color: c.textSecondaryCard,
+      fontSize: 14,
+    },
+    signalChipTextActive: {
+      color: c.accentCyan,
+    },
+    customRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: spacing.xs,
+    },
+    customInputWrap: {
+      flex: 1,
+    },
+    addCustomBtn: {
+      width: 52,
+      height: 52,
+      borderRadius: radii.md,
+      backgroundColor: c.bgSurfaceElevated,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pressed: {
+      opacity: 0.84,
+    },
+  });

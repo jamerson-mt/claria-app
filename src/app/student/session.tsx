@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ArrowLeft, BookOpen, LogOut, Sparkles, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -11,14 +11,15 @@ import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { CALIBRATION_LABELS } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
+import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 const POLL_INTERVAL_MS = 4000;
 
 type ModuleKey = 'experiencia' | 'leitura';
 
 export default function StudentSessionScreen() {
-  const { displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
     isVoiceCompanionActive,
@@ -43,7 +44,6 @@ export default function StudentSessionScreen() {
     }
   }, [studentId, tabletStatus]);
 
-  // Orientação única por voz ao entrar na sessão quando o acompanhamento da ClarIA está ativo
   useEffect(() => {
     if (!studentId || !studentName || !isVoiceCompanionActive) return;
     if (hasNarratedScreen('session')) return;
@@ -64,7 +64,6 @@ export default function StudentSessionScreen() {
     };
   }, [refreshStatus]);
 
-  // Encerra áudio somente ao sair desta tela
   useEffect(() => {
     return () => {
       void stopSpeaking();
@@ -104,7 +103,6 @@ export default function StudentSessionScreen() {
   return (
     <ScreenContainer scroll maxWidth={720}>
       <View style={styles.layout}>
-        {/* Cabeçalho limpo */}
         <View style={styles.header}>
           <Pressable
             onPress={() => {
@@ -127,14 +125,13 @@ export default function StudentSessionScreen() {
               router.push('/student/calibration');
             }}
             accessibilityRole="button"
-            accessibilityLabel="Ajustar preferências de acessibilidade"
+            accessibilityLabel="Ajustar preferências de acessibilidade e tema"
             style={({ pressed }) => [styles.adjustBtn, pressed && styles.pressed]}
           >
-            <Text style={[styles.adjustText, { fontFamily: bodyFont('semibold') }]}>Ajustar</Text>
+            <Text style={[styles.adjustText, { fontFamily: bodyFont('semibold') }]}>Ajustes</Text>
           </Pressable>
         </View>
 
-        {/* Título limpo + apenas tags de acessibilidade ativas */}
         <View style={styles.hero}>
           <Text
             style={[
@@ -156,7 +153,6 @@ export default function StudentSessionScreen() {
           </View>
         </View>
 
-        {/* Módulos com destaque visual direto no botão clicado (sem popup de texto) */}
         <View style={styles.modulesGrid}>
           <Pressable
             onPress={() => handleModulePress('experiencia', 'Experiência ClarIA')}
@@ -252,7 +248,6 @@ export default function StudentSessionScreen() {
           </Pressable>
         </View>
 
-        {/* Rodapé minimalista: opção de desvincular conta */}
         <View style={styles.footer}>
           <Pressable
             onPress={() => setUnlinkSheetOpen(true)}
@@ -299,132 +294,133 @@ export default function StudentSessionScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  layout: {
-    flex: 1,
-    gap: spacing.xl,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: touchTargets.student,
-  },
-  backBtn: {
-    minHeight: touchTargets.student,
-    paddingHorizontal: spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  backText: {
-    color: colors.textSecondaryCard,
-    fontSize: 15,
-  },
-  adjustBtn: {
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderMedium,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  adjustText: {
-    color: colors.textPrimary,
-    fontSize: 14,
-  },
-  hero: {
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingTop: spacing.xs,
-  },
-  heading: {
-    color: colors.textPrimary,
-    textAlign: 'center',
-    letterSpacing: -0.6,
-  },
-  pillsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  modulesGrid: {
-    gap: spacing.md,
-  },
-  moduleCard: {
-    minHeight: 108,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radii.xl,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1.5,
-    borderColor: colors.borderMedium,
-  },
-  moduleCardPrimary: {
-    borderColor: colors.accentCyanBorder,
-  },
-  moduleCardSpeaking: {
-    backgroundColor: colors.accentCyanSoft,
-    borderColor: colors.accentCyan,
-    borderWidth: 2,
-  },
-  moduleIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: radii.lg,
-    backgroundColor: colors.accentCyanSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  moduleIconPrimary: {
-    backgroundColor: colors.accentCyan,
-  },
-  moduleCopy: {
-    flex: 1,
-    gap: 4,
-  },
-  moduleTitle: {
-    color: colors.textPrimary,
-  },
-  moduleDesc: {
-    color: colors.textSecondaryCard,
-    lineHeight: 20,
-  },
-  speakIndicator: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  speakIndicatorActive: {
-    backgroundColor: colors.accentCyan,
-    borderColor: colors.textPrimary,
-  },
-  footer: {
-    alignItems: 'center',
-    paddingTop: spacing.md,
-  },
-  unlinkLink: {
-    minHeight: touchTargets.teacher,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  unlinkText: {
-    color: colors.textSecondary,
-  },
-  pressed: {
-    opacity: 0.85,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    layout: {
+      flex: 1,
+      gap: spacing.xl,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: touchTargets.student,
+    },
+    backBtn: {
+      minHeight: touchTargets.student,
+      paddingHorizontal: spacing.sm,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    backText: {
+      color: c.textSecondaryCard,
+      fontSize: 15,
+    },
+    adjustBtn: {
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    adjustText: {
+      color: c.textPrimary,
+      fontSize: 14,
+    },
+    hero: {
+      alignItems: 'center',
+      gap: spacing.md,
+      paddingTop: spacing.xs,
+    },
+    heading: {
+      color: c.textPrimary,
+      textAlign: 'center',
+      letterSpacing: -0.6,
+    },
+    pillsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      gap: spacing.xs,
+    },
+    modulesGrid: {
+      gap: spacing.md,
+    },
+    moduleCard: {
+      minHeight: 108,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      padding: spacing.lg,
+      borderRadius: radii.xl,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1.5,
+      borderColor: c.borderMedium,
+    },
+    moduleCardPrimary: {
+      borderColor: c.accentCyanBorder,
+    },
+    moduleCardSpeaking: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
+      borderWidth: 2,
+    },
+    moduleIcon: {
+      width: 56,
+      height: 56,
+      borderRadius: radii.lg,
+      backgroundColor: c.accentCyanSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    moduleIconPrimary: {
+      backgroundColor: c.accentCyan,
+    },
+    moduleCopy: {
+      flex: 1,
+      gap: 4,
+    },
+    moduleTitle: {
+      color: c.textPrimary,
+    },
+    moduleDesc: {
+      color: c.textSecondaryCard,
+      lineHeight: 20,
+    },
+    speakIndicator: {
+      width: 40,
+      height: 40,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurfaceElevated,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    speakIndicatorActive: {
+      backgroundColor: c.accentCyan,
+      borderColor: c.textPrimary,
+    },
+    footer: {
+      alignItems: 'center',
+      paddingTop: spacing.md,
+    },
+    unlinkLink: {
+      minHeight: touchTargets.teacher,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    unlinkText: {
+      color: c.textSecondary,
+    },
+    pressed: {
+      opacity: 0.85,
+    },
+  });

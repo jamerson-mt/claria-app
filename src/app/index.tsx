@@ -3,10 +3,10 @@ import {
   ArrowRight,
   Building2,
   GraduationCap,
-  Server,
+  SlidersHorizontal,
   Tablet,
 } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -14,6 +14,7 @@ import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { useAuth } from '@/features/auth/AuthContext';
 import {
   getApiBaseUrl,
@@ -22,13 +23,14 @@ import {
   setCustomApiBaseUrl,
 } from '@/services/config';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
+import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 export default function HomeScreen() {
   const { user } = useAuth();
-  const { displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const [serverSheetOpen, setServerSheetOpen] = useState(false);
+  const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
   const [serverUrlDraft, setServerUrlDraft] = useState(getApiBaseUrl());
   const [serverFeedback, setServerFeedback] = useState<string | null>(null);
   const [testingServer, setTestingServer] = useState(false);
@@ -78,7 +80,7 @@ export default function HomeScreen() {
 
   const handleSaveServer = async () => {
     await setCustomApiBaseUrl(serverUrlDraft);
-    setServerSheetOpen(false);
+    setSettingsSheetOpen(false);
   };
 
   const handleAutoServer = async () => {
@@ -205,7 +207,7 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
-        {/* Rodapé discreto: Gestão Escolar (Admin MVP) + Config de servidor */}
+        {/* Rodapé discreto: Gestão Escolar + Ajustes (Tema & Servidor) */}
         <View style={styles.footer}>
           <Pressable
             onPress={handleOpenAdmin}
@@ -228,186 +230,214 @@ export default function HomeScreen() {
             onPress={() => {
               setServerUrlDraft(getApiBaseUrl());
               setServerFeedback(null);
-              setServerSheetOpen(true);
+              setSettingsSheetOpen(true);
             }}
             accessibilityRole="button"
-            accessibilityLabel="Configurar endereço do servidor ClarIA"
-            style={({ pressed }) => [styles.serverChip, pressed && styles.pressed]}
+            accessibilityLabel="Abrir ajustes de tema e servidor"
+            style={({ pressed }) => [styles.settingsChip, pressed && styles.pressed]}
           >
-            <Server size={15} color={colors.textSecondary} />
+            <SlidersHorizontal size={15} color={colors.textSecondaryCard} />
             <Text
               style={[
-                styles.serverChipText,
-                { fontFamily: bodyFont('medium'), fontSize: scaleFont(12) },
+                styles.settingsChipText,
+                { fontFamily: bodyFont('semibold'), fontSize: scaleFont(13) },
               ]}
             >
-              Servidor
+              Ajustes
             </Text>
           </Pressable>
         </View>
       </View>
 
       <BottomSheet
-        visible={serverSheetOpen}
-        title="Servidor ClarIA"
-        subtitle="Detectado automaticamente na rede local ou informe manualmente o IP do PC."
-        onClose={() => setServerSheetOpen(false)}
+        visible={settingsSheetOpen}
+        title="Ajustes"
+        subtitle="Personalize a aparência do aplicativo e a conexão com o servidor da escola."
+        onClose={() => setSettingsSheetOpen(false)}
       >
-        <Input
-          label="Endereço da API"
-          value={serverUrlDraft}
-          onChangeText={(text) => {
-            setServerUrlDraft(text);
-            setServerFeedback(null);
-          }}
-          placeholder="http://192.168.0.10:8000"
-          autoCapitalize="none"
-          keyboardType="url"
-          warningMessage={serverFeedback}
-        />
-        <View style={styles.serverRow}>
-          <Button
-            label="Testar"
-            variant="surface"
-            onPress={() => void handleTestServer(serverUrlDraft)}
-            loading={testingServer}
-            style={styles.serverHalfBtn}
-          />
-          <Button
-            label="Auto-detectar"
-            variant="outlineCyan"
-            onPress={() => void handleAutoServer()}
-            style={styles.serverHalfBtn}
-          />
+        <View style={styles.settingSection}>
+          <Text
+            style={[
+              styles.settingLabel,
+              { fontFamily: bodyFont('semibold'), fontSize: scaleFont(14) },
+            ]}
+          >
+            Tema da tela
+          </Text>
+          <ThemeToggle size="teacher" />
         </View>
-        <Button label="Salvar endereço" onPress={() => void handleSaveServer()} fullWidth />
+
+        <View style={styles.divider} />
+
+        <View style={styles.settingSection}>
+          <Input
+            label="Servidor ClarIA (API)"
+            value={serverUrlDraft}
+            onChangeText={(text) => {
+              setServerUrlDraft(text);
+              setServerFeedback(null);
+            }}
+            placeholder="http://192.168.0.10:8000"
+            autoCapitalize="none"
+            keyboardType="url"
+            warningMessage={serverFeedback}
+          />
+          <View style={styles.serverRow}>
+            <Button
+              label="Testar"
+              variant="surface"
+              onPress={() => void handleTestServer(serverUrlDraft)}
+              loading={testingServer}
+              style={styles.serverHalfBtn}
+            />
+            <Button
+              label="Auto-detectar"
+              variant="outlineCyan"
+              onPress={() => void handleAutoServer()}
+              style={styles.serverHalfBtn}
+            />
+          </View>
+          <Button label="Salvar endereço" onPress={() => void handleSaveServer()} fullWidth />
+        </View>
       </BottomSheet>
     </ScreenContainer>
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    gap: spacing.xxl,
-    paddingVertical: spacing.md,
-  },
-  hero: {
-    gap: spacing.lg,
-  },
-  brandBlock: {
-    gap: spacing.sm,
-  },
-  headline: {
-    color: colors.textPrimary,
-    letterSpacing: -0.6,
-    marginTop: spacing.xs,
-  },
-  lead: {
-    color: colors.textSecondary,
-    lineHeight: 23,
-  },
-  roleStack: {
-    gap: spacing.md,
-  },
-  roleCard: {
-    minHeight: 112,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radii.xl,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
-  roleCardPrimary: {
-    borderColor: colors.accentCyanBorder,
-    backgroundColor: colors.bgSurface,
-  },
-  roleIconBox: {
-    width: 54,
-    height: 54,
-    borderRadius: radii.lg,
-    backgroundColor: colors.bgSurfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  roleIconPrimary: {
-    backgroundColor: colors.accentCyanSoft,
-    borderColor: colors.accentCyanBorder,
-  },
-  roleBody: {
-    flex: 1,
-    gap: 4,
-  },
-  roleEyebrow: {
-    fontSize: 11,
-    letterSpacing: 0.9,
-  },
-  roleTitle: {
-    color: colors.textPrimary,
-    letterSpacing: -0.3,
-  },
-  roleDesc: {
-    color: colors.textSecondaryCard,
-    lineHeight: 20,
-  },
-  arrowCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  arrowCirclePrimary: {
-    backgroundColor: colors.accentCyan,
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
-  },
-  footerLink: {
-    minHeight: touchTargets.teacher,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.xs,
-  },
-  footerLinkText: {
-    color: colors.textSecondary,
-  },
-  serverChip: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
-  serverChipText: {
-    color: colors.textSecondary,
-  },
-  serverRow: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  serverHalfBtn: {
-    flex: 1,
-  },
-  pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.99 }],
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    root: {
+      gap: spacing.xxl,
+      paddingVertical: spacing.md,
+    },
+    hero: {
+      gap: spacing.lg,
+    },
+    brandBlock: {
+      gap: spacing.sm,
+    },
+    headline: {
+      color: c.textPrimary,
+      letterSpacing: -0.6,
+      marginTop: spacing.xs,
+    },
+    lead: {
+      color: c.textSecondary,
+      lineHeight: 23,
+    },
+    roleStack: {
+      gap: spacing.md,
+    },
+    roleCard: {
+      minHeight: 112,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      padding: spacing.lg,
+      borderRadius: radii.xl,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+    },
+    roleCardPrimary: {
+      borderColor: c.accentCyanBorder,
+      backgroundColor: c.bgSurface,
+    },
+    roleIconBox: {
+      width: 54,
+      height: 54,
+      borderRadius: radii.lg,
+      backgroundColor: c.bgSurfaceElevated,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    roleIconPrimary: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyanBorder,
+    },
+    roleBody: {
+      flex: 1,
+      gap: 4,
+    },
+    roleEyebrow: {
+      fontSize: 11,
+      letterSpacing: 0.9,
+    },
+    roleTitle: {
+      color: c.textPrimary,
+      letterSpacing: -0.3,
+    },
+    roleDesc: {
+      color: c.textSecondaryCard,
+      lineHeight: 20,
+    },
+    arrowCircle: {
+      width: 40,
+      height: 40,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    arrowCirclePrimary: {
+      backgroundColor: c.accentCyan,
+    },
+    footer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: c.borderSubtle,
+    },
+    footerLink: {
+      minHeight: touchTargets.teacher,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.xs,
+    },
+    footerLinkText: {
+      color: c.textSecondary,
+    },
+    settingsChip: {
+      minHeight: 42,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+    },
+    settingsChipText: {
+      color: c.textPrimary,
+    },
+    settingSection: {
+      gap: spacing.sm,
+    },
+    settingLabel: {
+      color: c.textPrimary,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: c.borderSubtle,
+      marginVertical: spacing.xs,
+    },
+    serverRow: {
+      flexDirection: 'row',
+      gap: spacing.xs,
+    },
+    serverHalfBtn: {
+      flex: 1,
+    },
+    pressed: {
+      opacity: 0.85,
+      transform: [{ scale: 0.99 }],
+    },
+  });

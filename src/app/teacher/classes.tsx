@@ -3,31 +3,36 @@ import {
   ArrowRight,
   LogOut,
   RefreshCw,
+  SlidersHorizontal,
   Tablet,
   Users,
 } from 'lucide-react-native';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { Badge } from '@/components/ui/Badge';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Card } from '@/components/ui/Card';
 import { PulseDot } from '@/components/ui/PulseDot';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { accessApi } from '@/features/access/api';
 import type { ClassroomSummary } from '@/features/access/types';
 import { useAuth } from '@/features/auth/AuthContext';
 import { formatShiftLabel } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing } from '@/theme/tokens';
+import { radii, spacing, type ColorPalette } from '@/theme/tokens';
 
 export default function TeacherClassesScreen() {
   const { token, user, signOut } = useAuth();
-  const { displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [classrooms, setClassrooms] = useState<ClassroomSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const loadClassrooms = useCallback(async () => {
     if (!token) {
@@ -63,21 +68,30 @@ export default function TeacherClassesScreen() {
   return (
     <ScreenContainer scroll maxWidth={600}>
       <View style={styles.root}>
-        {/* Topo */}
         <View style={styles.topBar}>
           <BrandWordmark size="md" />
-          <Pressable
-            onPress={() => void handleSignOut()}
-            accessibilityRole="button"
-            accessibilityLabel="Sair da conta do professor"
-            style={({ pressed }) => [styles.signOutBtn, pressed && styles.pressed]}
-          >
-            <LogOut size={16} color={colors.textSecondaryCard} />
-            <Text style={[styles.signOutText, { fontFamily: bodyFont('medium') }]}>Sair</Text>
-          </Pressable>
+          <View style={styles.topActions}>
+            <Pressable
+              onPress={() => setSettingsOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Abrir ajustes de tema"
+              style={({ pressed }) => [styles.topBtn, pressed && styles.pressed]}
+            >
+              <SlidersHorizontal size={15} color={colors.textSecondaryCard} />
+              <Text style={[styles.topBtnText, { fontFamily: bodyFont('medium') }]}>Ajustes</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleSignOut()}
+              accessibilityRole="button"
+              accessibilityLabel="Sair da conta do professor"
+              style={({ pressed }) => [styles.topBtn, pressed && styles.pressed]}
+            >
+              <LogOut size={15} color={colors.textSecondaryCard} />
+              <Text style={[styles.topBtnText, { fontFamily: bodyFont('medium') }]}>Sair</Text>
+            </Pressable>
+          </View>
         </View>
 
-        {/* Identificação do docente */}
         <View style={styles.welcomeBlock}>
           <Text
             style={[
@@ -120,7 +134,6 @@ export default function TeacherClassesScreen() {
 
         {error ? <ConnectionBanner message={error} onRetry={() => void loadClassrooms()} /> : null}
 
-        {/* Lista de turmas */}
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color={colors.accentCyan} />
@@ -224,159 +237,185 @@ export default function TeacherClassesScreen() {
           </View>
         )}
       </View>
+
+      <BottomSheet
+        visible={settingsOpen}
+        title="Ajustes"
+        subtitle="Escolha a aparência mais confortável para a iluminação da sala."
+        onClose={() => setSettingsOpen(false)}
+      >
+        <Text
+          style={[
+            styles.settingLabel,
+            { fontFamily: bodyFont('semibold'), fontSize: scaleFont(14) },
+          ]}
+        >
+          Tema da tela
+        </Text>
+        <ThemeToggle size="teacher" />
+      </BottomSheet>
     </ScreenContainer>
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    gap: spacing.lg,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 48,
-  },
-  signOutBtn: {
-    minHeight: 42,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  signOutText: {
-    color: colors.textSecondaryCard,
-    fontSize: 13,
-  },
-  welcomeBlock: {
-    gap: spacing.xs,
-  },
-  schoolName: {
-    color: colors.textSecondary,
-  },
-  teacherName: {
-    color: colors.textPrimary,
-    letterSpacing: -0.5,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-  },
-  sectionLabel: {
-    color: colors.textSecondary,
-    letterSpacing: 1.1,
-  },
-  refreshBtn: {
-    minHeight: 36,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radii.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  refreshText: {
-    color: colors.textSecondaryCard,
-    fontSize: 13,
-  },
-  centerBox: {
-    paddingVertical: spacing.xxxl,
-    alignItems: 'center',
-  },
-  emptyCard: {
-    gap: spacing.xs,
-  },
-  emptyTitle: {
-    color: colors.textPrimary,
-  },
-  emptyDesc: {
-    color: colors.textSecondaryCard,
-    lineHeight: 21,
-  },
-  classList: {
-    gap: spacing.md,
-  },
-  classCard: {
-    minHeight: 124,
-    padding: spacing.lg,
-    borderRadius: radii.xl,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    gap: spacing.md,
-  },
-  classCardWaiting: {
-    borderColor: colors.statusAmberBorder,
-  },
-  classTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  classTitleGroup: {
-    flex: 1,
-    gap: spacing.xs,
-  },
-  badgesRow: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  className: {
-    color: colors.textPrimary,
-    letterSpacing: -0.3,
-  },
-  arrowWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  classMetrics: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
-  },
-  metricItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  metricText: {
-    color: colors.textSecondaryCard,
-  },
-  waitingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
-    borderRadius: radii.pill,
-    backgroundColor: colors.statusAmberSoft,
-    borderWidth: 1,
-    borderColor: colors.statusAmberBorder,
-  },
-  waitingBadgeText: {
-    color: colors.statusAmberText,
-  },
-  noWaitingText: {
-    color: colors.textSecondary,
-  },
-  pressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.99 }],
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    root: {
+      gap: spacing.lg,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 48,
+    },
+    topActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    topBtn: {
+      minHeight: 42,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    topBtnText: {
+      color: c.textSecondaryCard,
+      fontSize: 13,
+    },
+    welcomeBlock: {
+      gap: spacing.xs,
+    },
+    schoolName: {
+      color: c.textSecondary,
+    },
+    teacherName: {
+      color: c.textPrimary,
+      letterSpacing: -0.5,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: spacing.md,
+    },
+    sectionLabel: {
+      color: c.textSecondary,
+      letterSpacing: 1.1,
+    },
+    refreshBtn: {
+      minHeight: 36,
+      paddingHorizontal: spacing.sm,
+      borderRadius: radii.pill,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    refreshText: {
+      color: c.textSecondaryCard,
+      fontSize: 13,
+    },
+    centerBox: {
+      paddingVertical: spacing.xxxl,
+      alignItems: 'center',
+    },
+    emptyCard: {
+      gap: spacing.xs,
+    },
+    emptyTitle: {
+      color: c.textPrimary,
+    },
+    emptyDesc: {
+      color: c.textSecondaryCard,
+      lineHeight: 21,
+    },
+    classList: {
+      gap: spacing.md,
+    },
+    classCard: {
+      minHeight: 124,
+      padding: spacing.lg,
+      borderRadius: radii.xl,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      gap: spacing.md,
+    },
+    classCardWaiting: {
+      borderColor: c.statusAmberBorder,
+    },
+    classTop: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    classTitleGroup: {
+      flex: 1,
+      gap: spacing.xs,
+    },
+    badgesRow: {
+      flexDirection: 'row',
+      gap: spacing.xs,
+    },
+    className: {
+      color: c.textPrimary,
+      letterSpacing: -0.3,
+    },
+    arrowWrap: {
+      width: 38,
+      height: 38,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    classMetrics: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      paddingTop: spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: c.borderSubtle,
+    },
+    metricItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    metricText: {
+      color: c.textSecondaryCard,
+    },
+    waitingBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 5,
+      borderRadius: radii.pill,
+      backgroundColor: c.statusAmberSoft,
+      borderWidth: 1,
+      borderColor: c.statusAmberBorder,
+    },
+    waitingBadgeText: {
+      color: c.statusAmberText,
+    },
+    noWaitingText: {
+      color: c.textSecondary,
+    },
+    settingLabel: {
+      color: c.textPrimary,
+    },
+    pressed: {
+      opacity: 0.85,
+      transform: [{ scale: 0.99 }],
+    },
+  });

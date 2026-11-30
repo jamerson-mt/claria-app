@@ -22,8 +22,24 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from '@/features/auth/AuthContext';
 import { StudentSessionProvider } from '@/features/student/StudentSessionContext';
 import { loadSavedApiBaseUrl } from '@/services/config';
-import { ThemeProvider } from '@/theme/ThemeContext';
-import { colors } from '@/theme/tokens';
+import { ThemeProvider, useClarIATheme } from '@/theme/ThemeContext';
+import { darkColors } from '@/theme/tokens';
+
+function RootNavigator() {
+  const { colorScheme, colors } = useClarIATheme();
+  return (
+    <>
+      <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.bgCanvas },
+          animation: 'fade',
+        }}
+      />
+    </>
+  );
+}
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -48,7 +64,7 @@ export default function RootLayout() {
     return (
       <View style={styles.splash}>
         <StatusBar style="light" />
-        <ActivityIndicator size="large" color={colors.accentCyan} />
+        <ActivityIndicator size="large" color={darkColors.accentCyan} />
       </View>
     );
   }
@@ -58,14 +74,7 @@ export default function RootLayout() {
       <ThemeProvider>
         <AuthProvider>
           <StudentSessionProvider>
-            <StatusBar style="light" />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: colors.bgCanvas },
-                animation: 'fade',
-              }}
-            />
+            <RootNavigator />
           </StudentSessionProvider>
         </AuthProvider>
       </ThemeProvider>
@@ -76,7 +85,7 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   splash: {
     flex: 1,
-    backgroundColor: colors.bgCanvas,
+    backgroundColor: darkColors.bgCanvas,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing } from '@/theme/tokens';
+import { radii, spacing, type ColorPalette } from '@/theme/tokens';
 
 type CardTone = 'default' | 'elevated' | 'cyan' | 'emerald' | 'amber';
 
@@ -13,7 +13,8 @@ interface CardProps {
 }
 
 export function Card({ children, tone = 'default', padded = true, style }: CardProps) {
-  const { surfaceBorder } = useClarIATheme();
+  const { colors, surfaceBorder } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <View
@@ -33,29 +34,30 @@ export function Card({ children, tone = 'default', padded = true, style }: CardP
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    backgroundColor: colors.bgSurface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-  },
-  padded: {
-    padding: spacing.lg,
-  },
-  elevated: {
-    backgroundColor: colors.bgSurfaceElevated,
-    borderColor: colors.borderMedium,
-  },
-  cyan: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.accentCyanBorder,
-  },
-  emerald: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.statusEmeraldBorder,
-  },
-  amber: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.statusAmberBorder,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    base: {
+      backgroundColor: c.bgSurface,
+      borderRadius: radii.lg,
+      borderWidth: 1,
+    },
+    padded: {
+      padding: spacing.lg,
+    },
+    elevated: {
+      backgroundColor: c.bgSurfaceElevated,
+      borderColor: c.borderMedium,
+    },
+    cyan: {
+      backgroundColor: c.bgSurface,
+      borderColor: c.accentCyanBorder,
+    },
+    emerald: {
+      backgroundColor: c.bgSurface,
+      borderColor: c.statusEmeraldBorder,
+    },
+    amber: {
+      backgroundColor: c.bgSurface,
+      borderColor: c.statusAmberBorder,
+    },
+  });

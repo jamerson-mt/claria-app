@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ArrowRight, LogOut, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
@@ -9,12 +9,13 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
+import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 const POLL_INTERVAL_MS = 3500;
 
 export default function StudentWelcomeScreen() {
-  const { displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
     isVoiceCompanionActive,
@@ -33,7 +34,6 @@ export default function StudentWelcomeScreen() {
   const studentName = student?.preferred_name ?? null;
   const isCalibrated = Boolean(student?.calibrated);
 
-  // Se o professor desvincular o aluno, volta automaticamente para a tela de espera
   useEffect(() => {
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
       void stopSpeaking();
@@ -41,7 +41,6 @@ export default function StudentWelcomeScreen() {
     }
   }, [studentId, tabletStatus]);
 
-  // Saudação nominal dispara uma única vez na sessão (nunca repete ao voltar para esta tela)
   useEffect(() => {
     if (!studentId || !studentName) return;
     if (hasNarratedScreen('welcome')) return;
@@ -68,7 +67,6 @@ export default function StudentWelcomeScreen() {
     studentName,
   ]);
 
-  // Cancela áudio somente ao desmontar esta tela
   useEffect(() => {
     return () => {
       void stopSpeaking();
@@ -118,7 +116,6 @@ export default function StudentWelcomeScreen() {
   return (
     <ScreenContainer maxWidth={680}>
       <View style={styles.layout}>
-        {/* Cabeçalho limpo sem tags redundantes */}
         <View style={styles.header}>
           <BrandWordmark size="md" />
           <Pressable
@@ -139,7 +136,6 @@ export default function StudentWelcomeScreen() {
           </Pressable>
         </View>
 
-        {/* Acolhimento nominal */}
         <View style={styles.center}>
           <Text
             style={[
@@ -177,7 +173,6 @@ export default function StudentWelcomeScreen() {
           />
         </View>
 
-        {/* Rodapé discreto para o aluno encerrar sua conta / número */}
         <View style={styles.footer}>
           <Pressable
             onPress={() => setUnlinkSheetOpen(true)}
@@ -224,72 +219,73 @@ export default function StudentWelcomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  layout: {
-    flex: 1,
-    justifyContent: 'space-between',
-    gap: spacing.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    minHeight: 56,
-  },
-  iconBtn: {
-    width: touchTargets.student,
-    height: touchTargets.student,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1.5,
-    borderColor: colors.borderMedium,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconBtnActive: {
-    backgroundColor: colors.accentCyan,
-    borderColor: colors.textPrimary,
-  },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.lg,
-    paddingHorizontal: spacing.sm,
-  },
-  heading: {
-    color: colors.textPrimary,
-    textAlign: 'center',
-    letterSpacing: -0.8,
-  },
-  subtitle: {
-    color: colors.textSecondaryCard,
-    textAlign: 'center',
-    maxWidth: 440,
-  },
-  cta: {
-    width: '100%',
-    maxWidth: 340,
-    marginTop: spacing.md,
-    borderRadius: radii.lg,
-  },
-  footer: {
-    alignItems: 'center',
-    paddingBottom: spacing.xs,
-  },
-  unlinkLink: {
-    minHeight: touchTargets.teacher,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  unlinkText: {
-    color: colors.textSecondary,
-  },
-  pressed: {
-    opacity: 0.82,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    layout: {
+      flex: 1,
+      justifyContent: 'space-between',
+      gap: spacing.lg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      minHeight: 56,
+    },
+    iconBtn: {
+      width: touchTargets.student,
+      height: touchTargets.student,
+      borderRadius: radii.md,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1.5,
+      borderColor: c.borderMedium,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    iconBtnActive: {
+      backgroundColor: c.accentCyan,
+      borderColor: c.textPrimary,
+    },
+    center: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.lg,
+      paddingHorizontal: spacing.sm,
+    },
+    heading: {
+      color: c.textPrimary,
+      textAlign: 'center',
+      letterSpacing: -0.8,
+    },
+    subtitle: {
+      color: c.textSecondaryCard,
+      textAlign: 'center',
+      maxWidth: 440,
+    },
+    cta: {
+      width: '100%',
+      maxWidth: 340,
+      marginTop: spacing.md,
+      borderRadius: radii.lg,
+    },
+    footer: {
+      alignItems: 'center',
+      paddingBottom: spacing.xs,
+    },
+    unlinkLink: {
+      minHeight: touchTargets.teacher,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    unlinkText: {
+      color: c.textSecondary,
+    },
+    pressed: {
+      opacity: 0.82,
+    },
+  });

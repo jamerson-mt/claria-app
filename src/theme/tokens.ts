@@ -1,11 +1,42 @@
 /**
- * ClarIA Design System — Tokens Visuais Oficiais
+ * ClarIA Design System — Tokens Visuais Oficiais (Escuro + Claro)
  * Estética Minimalista Editorial • Acessibilidade Nativa WCAG 2.2 AAA (>= 7:1)
  * Zero vermelho punitivo: validação e atenção sempre em âmbar acolhedor.
  */
 
-export const colors = {
-  // Superfícies
+export type ColorSchemeMode = 'dark' | 'light';
+
+export interface ColorPalette {
+  bgStage: string;
+  bgCanvas: string;
+  bgBar: string;
+  bgSurface: string;
+  bgSurfaceElevated: string;
+  bgSurfaceSubtle: string;
+  borderSubtle: string;
+  borderMedium: string;
+  borderStrong: string;
+  textPrimary: string;
+  textSecondary: string;
+  textSecondaryCard: string;
+  accentCyan: string;
+  accentCyanHover: string;
+  accentCyanSoft: string;
+  accentCyanBorder: string;
+  accentInk: string;
+  statusAmber: string;
+  statusAmberText: string;
+  statusAmberSoft: string;
+  statusAmberBorder: string;
+  statusEmerald: string;
+  statusEmeraldText: string;
+  statusEmeraldSoft: string;
+  statusEmeraldBorder: string;
+  backdrop: string;
+  neutralTint: string;
+}
+
+export const darkColors: ColorPalette = {
   bgStage: '#03070F',
   bgCanvas: '#050B14',
   bgBar: '#07101E',
@@ -13,38 +44,72 @@ export const colors = {
   bgSurfaceElevated: '#142038',
   bgSurfaceSubtle: '#0A1222',
 
-  // Bordas sutis
   borderSubtle: 'rgba(255, 255, 255, 0.08)',
   borderMedium: 'rgba(255, 255, 255, 0.14)',
   borderStrong: 'rgba(255, 255, 255, 0.24)',
 
-  // Tipografia (>= 7:1 WCAG AAA)
   textPrimary: '#FFFFFF',
   textSecondary: '#94A3B8',
   textSecondaryCard: '#A6B6CB',
 
-  // Acento Primário (Ciano)
   accentCyan: '#22D3EE',
   accentCyanHover: '#38DDF5',
   accentCyanSoft: 'rgba(34, 211, 238, 0.12)',
   accentCyanBorder: 'rgba(34, 211, 238, 0.48)',
   accentInk: '#050B14',
 
-  // Semântico: Aguardando / Atenção Gentil / 1º Acesso (Âmbar)
   statusAmber: '#F59E0B',
   statusAmberText: '#FBBF24',
   statusAmberSoft: 'rgba(245, 158, 11, 0.12)',
   statusAmberBorder: 'rgba(245, 158, 11, 0.36)',
 
-  // Semântico: Conectado / Presente / Calibrado (Esmeralda)
   statusEmerald: '#10B981',
   statusEmeraldText: '#34D399',
   statusEmeraldSoft: 'rgba(16, 185, 129, 0.12)',
   statusEmeraldBorder: 'rgba(16, 185, 129, 0.36)',
 
-  // Backdrop de modais e bottom sheets
   backdrop: 'rgba(3, 7, 15, 0.78)',
-} as const;
+  neutralTint: 'rgba(255, 255, 255, 0.05)',
+};
+
+export const lightColors: ColorPalette = {
+  bgStage: '#EFF4F9',
+  bgCanvas: '#F8FAFC',
+  bgBar: '#FFFFFF',
+  bgSurface: '#FFFFFF',
+  bgSurfaceElevated: '#EDF2F7',
+  bgSurfaceSubtle: '#F1F5F9',
+
+  borderSubtle: 'rgba(15, 23, 42, 0.10)',
+  borderMedium: 'rgba(15, 23, 42, 0.18)',
+  borderStrong: 'rgba(15, 23, 42, 0.32)',
+
+  textPrimary: '#0F172A',
+  textSecondary: '#334155',
+  textSecondaryCard: '#334155',
+
+  accentCyan: '#0A5C70',
+  accentCyanHover: '#084C5D',
+  accentCyanSoft: 'rgba(10, 92, 112, 0.10)',
+  accentCyanBorder: 'rgba(10, 92, 112, 0.44)',
+  accentInk: '#FFFFFF',
+
+  statusAmber: '#B45309',
+  statusAmberText: '#78350F',
+  statusAmberSoft: 'rgba(217, 119, 6, 0.12)',
+  statusAmberBorder: 'rgba(180, 83, 9, 0.38)',
+
+  statusEmerald: '#047857',
+  statusEmeraldText: '#065F46',
+  statusEmeraldSoft: 'rgba(5, 150, 105, 0.11)',
+  statusEmeraldBorder: 'rgba(4, 120, 87, 0.36)',
+
+  backdrop: 'rgba(15, 23, 42, 0.56)',
+  neutralTint: 'rgba(15, 23, 42, 0.05)',
+};
+
+/** Alias padrão (tema escuro) para referência estática quando necessário. */
+export const colors = darkColors;
 
 export const spacing = {
   xxs: 4,

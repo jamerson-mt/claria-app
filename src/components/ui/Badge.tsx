@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing } from '@/theme/tokens';
+import { radii, spacing, type ColorPalette } from '@/theme/tokens';
 
 type BadgeTone = 'neutral' | 'cyan' | 'emerald' | 'amber';
 
@@ -13,7 +13,8 @@ interface BadgeProps {
 }
 
 export function Badge({ label, tone = 'neutral', dot = false, style }: BadgeProps) {
-  const { bodyFont, scaleFont } = useClarIATheme();
+  const { colors, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const textColor =
     tone === 'emerald'
@@ -52,39 +53,40 @@ export function Badge({ label, tone = 'neutral', dot = false, style }: BadgeProp
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    alignSelf: 'flex-start',
-  },
-  neutral: {
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderColor: colors.borderSubtle,
-  },
-  cyan: {
-    backgroundColor: colors.accentCyanSoft,
-    borderColor: colors.accentCyanBorder,
-  },
-  emerald: {
-    backgroundColor: colors.statusEmeraldSoft,
-    borderColor: colors.statusEmeraldBorder,
-  },
-  amber: {
-    backgroundColor: colors.statusAmberSoft,
-    borderColor: colors.statusAmberBorder,
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 999,
-  },
-  label: {
-    letterSpacing: 0.1,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    base: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 5,
+      borderRadius: radii.pill,
+      borderWidth: 1,
+      alignSelf: 'flex-start',
+    },
+    neutral: {
+      backgroundColor: c.neutralTint,
+      borderColor: c.borderSubtle,
+    },
+    cyan: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyanBorder,
+    },
+    emerald: {
+      backgroundColor: c.statusEmeraldSoft,
+      borderColor: c.statusEmeraldBorder,
+    },
+    amber: {
+      backgroundColor: c.statusAmberSoft,
+      borderColor: c.statusAmberBorder,
+    },
+    dot: {
+      width: 7,
+      height: 7,
+      borderRadius: 999,
+    },
+    label: {
+      letterSpacing: 0.1,
+    },
+  });

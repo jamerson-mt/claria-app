@@ -3,6 +3,7 @@ import {
   Check,
   LogOut,
   Plus,
+  SlidersHorizontal,
   UserPlus,
   Users,
 } from 'lucide-react-native';
@@ -16,6 +17,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { accessApi } from '@/features/access/api';
 import type {
   AdminClassroomDetail,
@@ -29,18 +31,19 @@ import { useClarIATheme } from '@/theme/ThemeContext';
 import {
   AGE_GROUPS,
   CLASSROOM_SHIFTS,
-  colors,
   DIFFICULTY_SIGNALS,
   radii,
   spacing,
   touchTargets,
+  type ColorPalette,
 } from '@/theme/tokens';
 
 type AdminTab = 'classrooms' | 'students' | 'teachers';
 
 export default function AdminDashboardScreen() {
   const { token, user, signOut } = useAuth();
-  const { displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTab>('classrooms');
@@ -48,8 +51,8 @@ export default function AdminDashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Sheet 1: Nova Turma
   const [classSheetOpen, setClassSheetOpen] = useState(false);
   const [newClassName, setNewClassName] = useState('');
   const [newClassCode, setNewClassCode] = useState('');
@@ -58,12 +61,10 @@ export default function AdminDashboardScreen() {
   const [classFormError, setClassFormError] = useState<string | null>(null);
   const [savingClass, setSavingClass] = useState(false);
 
-  // Sheet 2: Vincular Professores à Turma
   const [assignClassroom, setAssignClassroom] = useState<AdminClassroomDetail | null>(null);
   const [assignTeacherIds, setAssignTeacherIds] = useState<string[]>([]);
   const [savingAssign, setSavingAssign] = useState(false);
 
-  // Sheet 3: Matricular Aluno
   const [studentSheetOpen, setStudentSheetOpen] = useState(false);
   const [enrollClassId, setEnrollClassId] = useState<string>('');
   const [preferredName, setPreferredName] = useState('');
@@ -73,7 +74,6 @@ export default function AdminDashboardScreen() {
   const [studentFormError, setStudentFormError] = useState<string | null>(null);
   const [savingStudent, setSavingStudent] = useState(false);
 
-  // Sheet 4: Novo Professor
   const [teacherSheetOpen, setTeacherSheetOpen] = useState(false);
   const [teacherName, setTeacherName] = useState('');
   const [teacherEmail, setTeacherEmail] = useState('');
@@ -117,7 +117,6 @@ export default function AdminDashboardScreen() {
     router.replace('/');
   };
 
-  // --- Handlers: Nova Turma ---
   const openNewClassSheet = () => {
     setNewClassName('');
     setNewClassCode('');
@@ -155,7 +154,6 @@ export default function AdminDashboardScreen() {
     }
   };
 
-  // --- Handlers: Vincular Professores ---
   const openAssignSheet = (classroom: AdminClassroomDetail) => {
     setAssignClassroom(classroom);
     setAssignTeacherIds(classroom.teachers.map((t) => t.id));
@@ -176,7 +174,6 @@ export default function AdminDashboardScreen() {
     }
   };
 
-  // --- Handlers: Matricular Aluno ---
   const openEnrollSheet = (classroomId?: string) => {
     setEnrollClassId(classroomId ?? selectedClassFilter ?? overview?.classrooms[0]?.id ?? '');
     setPreferredName('');
@@ -222,7 +219,6 @@ export default function AdminDashboardScreen() {
     }
   };
 
-  // --- Handlers: Novo Professor ---
   const openNewTeacherSheet = () => {
     setTeacherName('');
     setTeacherEmail('');
@@ -266,21 +262,31 @@ export default function AdminDashboardScreen() {
   return (
     <ScreenContainer scroll maxWidth={720}>
       <View style={styles.root}>
-        {/* Cabeçalho */}
         <View style={styles.topBar}>
           <View style={styles.brandGroup}>
             <BrandWordmark size="md" />
             <Badge label="Gestão Escolar" tone="cyan" />
           </View>
-          <Pressable
-            onPress={() => void handleSignOut()}
-            accessibilityRole="button"
-            accessibilityLabel="Sair da gestão escolar"
-            style={({ pressed }) => [styles.signOutBtn, pressed && styles.pressed]}
-          >
-            <LogOut size={16} color={colors.textSecondaryCard} />
-            <Text style={[styles.signOutText, { fontFamily: bodyFont('medium') }]}>Sair</Text>
-          </Pressable>
+          <View style={styles.topActions}>
+            <Pressable
+              onPress={() => setSettingsOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Abrir ajustes de tema"
+              style={({ pressed }) => [styles.topBtn, pressed && styles.pressed]}
+            >
+              <SlidersHorizontal size={15} color={colors.textSecondaryCard} />
+              <Text style={[styles.topBtnText, { fontFamily: bodyFont('medium') }]}>Ajustes</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleSignOut()}
+              accessibilityRole="button"
+              accessibilityLabel="Sair da gestão escolar"
+              style={({ pressed }) => [styles.topBtn, pressed && styles.pressed]}
+            >
+              <LogOut size={15} color={colors.textSecondaryCard} />
+              <Text style={[styles.topBtnText, { fontFamily: bodyFont('medium') }]}>Sair</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.titleBlock}>
@@ -317,7 +323,6 @@ export default function AdminDashboardScreen() {
           </View>
         ) : overview ? (
           <>
-            {/* Resumo compacto */}
             <View style={styles.statsRow}>
               <Card style={styles.statCard}>
                 <Text style={[styles.statValue, { fontFamily: displayFont('bold') }]}>
@@ -341,7 +346,6 @@ export default function AdminDashboardScreen() {
               </Card>
             </View>
 
-            {/* Navegação segmentada minimalista */}
             <View style={styles.segmented} role="tablist">
               {(
                 [
@@ -376,7 +380,6 @@ export default function AdminDashboardScreen() {
               })}
             </View>
 
-            {/* ABA 1 — TURMAS */}
             {activeTab === 'classrooms' ? (
               <View style={styles.tabSection}>
                 <View style={styles.sectionHeader}>
@@ -447,7 +450,6 @@ export default function AdminDashboardScreen() {
               </View>
             ) : null}
 
-            {/* ABA 2 — ALUNOS MATRICULADOS */}
             {activeTab === 'students' ? (
               <View style={styles.tabSection}>
                 <View style={styles.sectionHeader}>
@@ -463,7 +465,6 @@ export default function AdminDashboardScreen() {
                   />
                 </View>
 
-                {/* Filtro horizontal de turma */}
                 <View style={styles.chipRow}>
                   {overview.classrooms.map((room) => {
                     const active = room.id === selectedClassFilter;
@@ -536,7 +537,6 @@ export default function AdminDashboardScreen() {
               </View>
             ) : null}
 
-            {/* ABA 3 — PROFESSORES */}
             {activeTab === 'teachers' ? (
               <View style={styles.tabSection}>
                 <View style={styles.sectionHeader}>
@@ -597,7 +597,17 @@ export default function AdminDashboardScreen() {
         ) : null}
       </View>
 
-      {/* SHEET 1: CRIAR TURMA */}
+      {/* AJUSTES DE TEMA */}
+      <BottomSheet
+        visible={settingsOpen}
+        title="Ajustes"
+        subtitle="Alterne entre o tema escuro e o tema claro de alto contraste."
+        onClose={() => setSettingsOpen(false)}
+      >
+        <Text style={[styles.fieldLabel, { fontFamily: bodyFont('semibold') }]}>Tema da tela</Text>
+        <ThemeToggle size="teacher" />
+      </BottomSheet>
+
       <BottomSheet
         visible={classSheetOpen}
         title="Nova turma"
@@ -692,7 +702,6 @@ export default function AdminDashboardScreen() {
         />
       </BottomSheet>
 
-      {/* SHEET 2: VINCULAR PROFESSORES À TURMA */}
       <BottomSheet
         visible={Boolean(assignClassroom)}
         title={assignClassroom ? `Professores • ${assignClassroom.code}` : 'Professores'}
@@ -733,7 +742,6 @@ export default function AdminDashboardScreen() {
         />
       </BottomSheet>
 
-      {/* SHEET 3: MATRICULAR ALUNO */}
       <BottomSheet
         visible={studentSheetOpen}
         title="Matricular aluno"
@@ -854,7 +862,6 @@ export default function AdminDashboardScreen() {
         />
       </BottomSheet>
 
-      {/* SHEET 4: CADASTRAR PROFESSOR */}
       <BottomSheet
         visible={teacherSheetOpen}
         title="Cadastrar professor"
@@ -900,238 +907,245 @@ export default function AdminDashboardScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    gap: spacing.lg,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    minHeight: touchTargets.teacher,
-  },
-  brandGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  signOutBtn: {
-    minHeight: 42,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  signOutText: {
-    color: colors.textSecondaryCard,
-    fontSize: 13,
-  },
-  titleBlock: {
-    gap: 4,
-  },
-  schoolTitle: {
-    color: colors.textPrimary,
-    letterSpacing: -0.4,
-  },
-  managerSub: {
-    color: colors.textSecondary,
-  },
-  noticeBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.statusEmeraldSoft,
-    borderWidth: 1,
-    borderColor: colors.statusEmeraldBorder,
-  },
-  noticeText: {
-    flex: 1,
-    color: colors.statusEmeraldText,
-    fontSize: 14,
-  },
-  centerBox: {
-    paddingVertical: spacing.xxxl,
-    alignItems: 'center',
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  statCard: {
-    flex: 1,
-    padding: spacing.md,
-    gap: 2,
-  },
-  statValue: {
-    color: colors.textPrimary,
-    fontSize: 26,
-    fontVariant: ['tabular-nums'],
-  },
-  statLabel: {
-    color: colors.textSecondaryCard,
-    fontSize: 13,
-  },
-  segmented: {
-    flexDirection: 'row',
-    padding: 4,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    gap: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: radii.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentBtnActive: {
-    backgroundColor: colors.bgSurfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderMedium,
-  },
-  segmentText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-  },
-  segmentTextActive: {
-    color: colors.textPrimary,
-  },
-  tabSection: {
-    gap: spacing.md,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  sectionEyebrow: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    letterSpacing: 1,
-  },
-  compactCta: {
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-  },
-  list: {
-    gap: spacing.sm + 2,
-  },
-  itemCard: {
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  itemTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  itemTitleWrap: {
-    flex: 1,
-    gap: 4,
-  },
-  inlineBadges: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  itemTitle: {
-    color: colors.textPrimary,
-  },
-  itemMeta: {
-    color: colors.textSecondaryCard,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  itemActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-    paddingTop: spacing.xs,
-  },
-  smallBtn: {
-    minHeight: 42,
-    paddingHorizontal: spacing.md,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  filterChip: {
-    minHeight: 42,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderMedium,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  filterChipActive: {
-    backgroundColor: colors.accentCyanSoft,
-    borderColor: colors.accentCyan,
-  },
-  filterChipText: {
-    color: colors.textSecondaryCard,
-    fontSize: 13,
-  },
-  filterChipTextActive: {
-    color: colors.accentCyan,
-  },
-  fieldGroup: {
-    gap: spacing.xs,
-  },
-  fieldLabel: {
-    color: colors.textPrimary,
-    fontSize: 14,
-  },
-  amberWarning: {
-    color: colors.statusAmberText,
-    fontSize: 13,
-  },
-  assignRow: {
-    minHeight: 60,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  assignRowSelected: {
-    borderColor: colors.accentCyanBorder,
-    backgroundColor: colors.accentCyanSoft,
-  },
-  checkBox: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: colors.borderMedium,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkBoxSelected: {
-    backgroundColor: colors.accentCyan,
-    borderColor: colors.accentCyan,
-  },
-  pressed: {
-    opacity: 0.84,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    root: {
+      gap: spacing.lg,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      minHeight: touchTargets.teacher,
+    },
+    brandGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    topActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    topBtn: {
+      minHeight: 42,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    topBtnText: {
+      color: c.textSecondaryCard,
+      fontSize: 13,
+    },
+    titleBlock: {
+      gap: 4,
+    },
+    schoolTitle: {
+      color: c.textPrimary,
+      letterSpacing: -0.4,
+    },
+    managerSub: {
+      color: c.textSecondary,
+    },
+    noticeBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radii.md,
+      backgroundColor: c.statusEmeraldSoft,
+      borderWidth: 1,
+      borderColor: c.statusEmeraldBorder,
+    },
+    noticeText: {
+      flex: 1,
+      color: c.statusEmeraldText,
+      fontSize: 14,
+    },
+    centerBox: {
+      paddingVertical: spacing.xxxl,
+      alignItems: 'center',
+    },
+    statsRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+    statCard: {
+      flex: 1,
+      padding: spacing.md,
+      gap: 2,
+    },
+    statValue: {
+      color: c.textPrimary,
+      fontSize: 26,
+      fontVariant: ['tabular-nums'],
+    },
+    statLabel: {
+      color: c.textSecondaryCard,
+      fontSize: 13,
+    },
+    segmented: {
+      flexDirection: 'row',
+      padding: 4,
+      borderRadius: radii.md,
+      backgroundColor: c.bgSurfaceSubtle,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      gap: 4,
+    },
+    segmentBtn: {
+      flex: 1,
+      minHeight: 44,
+      borderRadius: radii.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    segmentBtnActive: {
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+    },
+    segmentText: {
+      color: c.textSecondary,
+      fontSize: 14,
+    },
+    segmentTextActive: {
+      color: c.textPrimary,
+    },
+    tabSection: {
+      gap: spacing.md,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    sectionEyebrow: {
+      color: c.textSecondary,
+      fontSize: 12,
+      letterSpacing: 1,
+    },
+    compactCta: {
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+    },
+    list: {
+      gap: spacing.sm + 2,
+    },
+    itemCard: {
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    itemTop: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    itemTitleWrap: {
+      flex: 1,
+      gap: 4,
+    },
+    inlineBadges: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    itemTitle: {
+      color: c.textPrimary,
+    },
+    itemMeta: {
+      color: c.textSecondaryCard,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    itemActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.xs,
+      paddingTop: spacing.xs,
+    },
+    smallBtn: {
+      minHeight: 42,
+      paddingHorizontal: spacing.md,
+    },
+    chipRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.xs,
+    },
+    filterChip: {
+      minHeight: 42,
+      paddingHorizontal: spacing.md,
+      borderRadius: radii.pill,
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    filterChipActive: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
+    },
+    filterChipText: {
+      color: c.textSecondaryCard,
+      fontSize: 13,
+    },
+    filterChipTextActive: {
+      color: c.accentCyan,
+    },
+    fieldGroup: {
+      gap: spacing.xs,
+    },
+    fieldLabel: {
+      color: c.textPrimary,
+      fontSize: 14,
+    },
+    amberWarning: {
+      color: c.statusAmberText,
+      fontSize: 13,
+    },
+    assignRow: {
+      minHeight: 60,
+      padding: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: c.bgSurfaceSubtle,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    assignRowSelected: {
+      borderColor: c.accentCyanBorder,
+      backgroundColor: c.accentCyanSoft,
+    },
+    checkBox: {
+      width: 24,
+      height: 24,
+      borderRadius: 6,
+      borderWidth: 1.5,
+      borderColor: c.borderMedium,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkBoxSelected: {
+      backgroundColor: c.accentCyan,
+      borderColor: c.accentCyan,
+    },
+    pressed: {
+      opacity: 0.84,
+    },
+  });

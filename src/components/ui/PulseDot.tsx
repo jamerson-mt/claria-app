@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
-import { colors } from '@/theme/tokens';
+import { useClarIATheme } from '@/theme/ThemeContext';
 
 interface PulseDotProps {
   tone?: 'amber' | 'emerald' | 'cyan';
@@ -8,6 +8,7 @@ interface PulseDotProps {
 }
 
 export function PulseDot({ tone = 'amber', size = 10 }: PulseDotProps) {
+  const { colors } = useClarIATheme();
   const [opacity] = useState(() => new Animated.Value(0.45));
 
   useEffect(() => {

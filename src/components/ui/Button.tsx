@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -9,7 +9,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
+import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 type ButtonVariant = 'primary' | 'surface' | 'ghost' | 'outlineCyan' | 'amber';
 type ButtonSize = 'teacher' | 'student' | 'studentPrimary';
@@ -43,7 +43,8 @@ export function Button({
   accessibilityHint,
   style,
 }: ButtonProps) {
-  const { scaleFont, bodyFont } = useClarIATheme();
+  const { colors, scaleFont, bodyFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const minHeight = touchTargets[size];
   const baseFontSize = size === 'studentPrimary' ? 18 : size === 'student' ? 17 : 15;
   const isDisabled = disabled || loading;
@@ -102,63 +103,64 @@ export function Button({
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
-  fullWidth: {
-    width: '100%',
-  },
-  content: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs + 2,
-  },
-  iconSlot: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: {
-    textAlign: 'center',
-    letterSpacing: -0.1,
-  },
-  primary: {
-    backgroundColor: colors.accentCyan,
-    borderWidth: 1,
-    borderColor: colors.accentCyan,
-  },
-  surface: {
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderMedium,
-  },
-  ghost: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: 'transparent',
-    paddingHorizontal: spacing.sm,
-  },
-  outlineCyan: {
-    backgroundColor: colors.accentCyanSoft,
-    borderWidth: 1,
-    borderColor: colors.accentCyanBorder,
-  },
-  amber: {
-    backgroundColor: colors.statusAmberSoft,
-    borderWidth: 1,
-    borderColor: colors.statusAmberBorder,
-  },
-  pressed: {
-    opacity: 0.86,
-    transform: [{ scale: 0.99 }],
-  },
-  disabled: {
-    opacity: 0.48,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    base: {
+      borderRadius: radii.md,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexDirection: 'row',
+    },
+    fullWidth: {
+      width: '100%',
+    },
+    content: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs + 2,
+    },
+    iconSlot: {
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    label: {
+      textAlign: 'center',
+      letterSpacing: -0.1,
+    },
+    primary: {
+      backgroundColor: c.accentCyan,
+      borderWidth: 1,
+      borderColor: c.accentCyan,
+    },
+    surface: {
+      backgroundColor: c.bgSurface,
+      borderWidth: 1,
+      borderColor: c.borderMedium,
+    },
+    ghost: {
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: 'transparent',
+      paddingHorizontal: spacing.sm,
+    },
+    outlineCyan: {
+      backgroundColor: c.accentCyanSoft,
+      borderWidth: 1,
+      borderColor: c.accentCyanBorder,
+    },
+    amber: {
+      backgroundColor: c.statusAmberSoft,
+      borderWidth: 1,
+      borderColor: c.statusAmberBorder,
+    },
+    pressed: {
+      opacity: 0.86,
+      transform: [{ scale: 0.99 }],
+    },
+    disabled: {
+      opacity: 0.48,
+    },
+  });

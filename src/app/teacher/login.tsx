@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ArrowLeft, LogIn } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { Badge } from '@/components/ui/Badge';
@@ -12,11 +12,12 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAuth } from '@/features/auth/AuthContext';
 import { ApiError } from '@/services/apiClient';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
+import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 export default function TeacherLoginScreen() {
   const { signIn } = useAuth();
-  const { displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -60,7 +61,6 @@ export default function TeacherLoginScreen() {
   return (
     <ScreenContainer scroll centered maxWidth={460}>
       <View style={styles.root}>
-        {/* Voltar */}
         <Pressable
           onPress={() => router.replace('/')}
           accessibilityRole="button"
@@ -71,7 +71,6 @@ export default function TeacherLoginScreen() {
           <Text style={[styles.backText, { fontFamily: bodyFont('medium') }]}>Tela inicial</Text>
         </Pressable>
 
-        {/* Cabeçalho */}
         <View style={styles.header}>
           <BrandWordmark size="lg" />
           <Badge label="Acesso do Professor" tone="neutral" />
@@ -93,9 +92,10 @@ export default function TeacherLoginScreen() {
           </Text>
         </View>
 
-        {networkError ? <ConnectionBanner message={networkError} onRetry={() => void handleSubmit()} /> : null}
+        {networkError ? (
+          <ConnectionBanner message={networkError} onRetry={() => void handleSubmit()} />
+        ) : null}
 
-        {/* Formulário */}
         <Card style={styles.formCard}>
           <Input
             label="E-mail institucional"
@@ -136,7 +136,6 @@ export default function TeacherLoginScreen() {
           />
         </Card>
 
-        {/* Acesso rápido de desenvolvimento (discreto) */}
         <Pressable
           onPress={fillDemoTeacher}
           accessibilityRole="button"
@@ -155,57 +154,58 @@ export default function TeacherLoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    gap: spacing.xl,
-  },
-  backBtn: {
-    minHeight: touchTargets.teacher,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    alignSelf: 'flex-start',
-  },
-  backText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-  },
-  header: {
-    gap: spacing.sm,
-  },
-  title: {
-    color: colors.textPrimary,
-    letterSpacing: -0.5,
-    marginTop: spacing.xxs,
-  },
-  subtitle: {
-    color: colors.textSecondary,
-    lineHeight: 22,
-  },
-  formCard: {
-    gap: spacing.md,
-  },
-  submitBtn: {
-    marginTop: spacing.xs,
-  },
-  devBox: {
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    gap: 4,
-  },
-  devLabel: {
-    color: colors.textSecondaryCard,
-    fontSize: 12,
-    letterSpacing: 0.2,
-  },
-  devCreds: {
-    color: colors.textSecondary,
-    fontSize: 13,
-  },
-  pressed: {
-    opacity: 0.82,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    root: {
+      gap: spacing.xl,
+    },
+    backBtn: {
+      minHeight: touchTargets.teacher,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      alignSelf: 'flex-start',
+    },
+    backText: {
+      color: c.textSecondary,
+      fontSize: 14,
+    },
+    header: {
+      gap: spacing.sm,
+    },
+    title: {
+      color: c.textPrimary,
+      letterSpacing: -0.5,
+      marginTop: spacing.xxs,
+    },
+    subtitle: {
+      color: c.textSecondary,
+      lineHeight: 22,
+    },
+    formCard: {
+      gap: spacing.md,
+    },
+    submitBtn: {
+      marginTop: spacing.xs,
+    },
+    devBox: {
+      padding: spacing.md,
+      borderRadius: radii.md,
+      backgroundColor: c.bgSurfaceSubtle,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      gap: 4,
+    },
+    devLabel: {
+      color: c.textSecondaryCard,
+      fontSize: 12,
+      letterSpacing: 0.2,
+    },
+    devCreds: {
+      color: c.textSecondary,
+      fontSize: 13,
+    },
+    pressed: {
+      opacity: 0.82,
+    },
+  });

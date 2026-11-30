@@ -1,5 +1,5 @@
 import { Check, RefreshCw, Server, WifiOff } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Button } from '@/components/ui/Button';
@@ -11,7 +11,7 @@ import {
   setCustomApiBaseUrl,
 } from '@/services/config';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { colors, radii, spacing } from '@/theme/tokens';
+import { radii, spacing, type ColorPalette } from '@/theme/tokens';
 
 interface ConnectionBannerProps {
   message: string;
@@ -19,7 +19,8 @@ interface ConnectionBannerProps {
 }
 
 export function ConnectionBanner({ message, onRetry }: ConnectionBannerProps) {
-  const { bodyFont, scaleFont } = useClarIATheme();
+  const { colors, bodyFont, scaleFont } = useClarIATheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState(getApiBaseUrl());
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -156,64 +157,65 @@ export function ConnectionBanner({ message, onRetry }: ConnectionBannerProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  banner: {
-    backgroundColor: colors.statusAmberSoft,
-    borderWidth: 1,
-    borderColor: colors.statusAmberBorder,
-    borderRadius: radii.lg,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-  },
-  text: {
-    flex: 1,
-    color: colors.statusAmberText,
-    lineHeight: 20,
-  },
-  actions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  actionBtn: {
-    minHeight: 42,
-    paddingHorizontal: spacing.md,
-  },
-  sheetActions: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  halfBtn: {
-    flex: 1,
-  },
-  okBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    padding: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.statusEmeraldSoft,
-    borderWidth: 1,
-    borderColor: colors.statusEmeraldBorder,
-  },
-  okText: {
-    flex: 1,
-    color: colors.statusEmeraldText,
-  },
-  warnBox: {
-    padding: spacing.sm,
-    borderRadius: radii.md,
-    backgroundColor: colors.statusAmberSoft,
-    borderWidth: 1,
-    borderColor: colors.statusAmberBorder,
-  },
-  warnText: {
-    color: colors.statusAmberText,
-    lineHeight: 19,
-  },
-});
+const createStyles = (c: ColorPalette) =>
+  StyleSheet.create({
+    banner: {
+      backgroundColor: c.statusAmberSoft,
+      borderWidth: 1,
+      borderColor: c.statusAmberBorder,
+      borderRadius: radii.lg,
+      padding: spacing.md,
+      gap: spacing.sm,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.sm,
+    },
+    text: {
+      flex: 1,
+      color: c.statusAmberText,
+      lineHeight: 20,
+    },
+    actions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.xs,
+    },
+    actionBtn: {
+      minHeight: 42,
+      paddingHorizontal: spacing.md,
+    },
+    sheetActions: {
+      flexDirection: 'row',
+      gap: spacing.xs,
+    },
+    halfBtn: {
+      flex: 1,
+    },
+    okBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      padding: spacing.sm,
+      borderRadius: radii.md,
+      backgroundColor: c.statusEmeraldSoft,
+      borderWidth: 1,
+      borderColor: c.statusEmeraldBorder,
+    },
+    okText: {
+      flex: 1,
+      color: c.statusEmeraldText,
+    },
+    warnBox: {
+      padding: spacing.sm,
+      borderRadius: radii.md,
+      backgroundColor: c.statusAmberSoft,
+      borderWidth: 1,
+      borderColor: c.statusAmberBorder,
+    },
+    warnText: {
+      color: c.statusAmberText,
+      lineHeight: 19,
+    },
+  });

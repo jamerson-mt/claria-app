@@ -1,5 +1,21 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { colors, fonts } from './tokens';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import { storage } from '@/services/storage';
+import {
+  darkColors,
+  fonts,
+  lightColors,
+  type ColorPalette,
+  type ColorSchemeMode,
+} from './tokens';
+
+const THEME_STORAGE_KEY = 'claria_color_scheme_v1';
 
 export interface AdaptiveDisplaySettings {
   fontScale: number;
@@ -8,6 +24,10 @@ export interface AdaptiveDisplaySettings {
 }
 
 interface ThemeContextValue {
+  colorScheme: ColorSchemeMode;
+  colors: ColorPalette;
+  setColorScheme: (mode: ColorSchemeMode) => void;
+  toggleColorScheme: () => void;
   adaptive: AdaptiveDisplaySettings;
   setAdaptive: (patch: Partial<AdaptiveDisplaySettings>) => void;
   resetAdaptive: () => void;
@@ -26,7 +46,34 @@ const DEFAULT_ADAPTIVE: AdaptiveDisplaySettings = {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [colorScheme, setColorSchemeState] = useState<ColorSchemeMode>('dark');
   const [adaptive, setAdaptiveState] = useState<AdaptiveDisplaySettings>(DEFAULT_ADAPTIVE);
+
+  useEffect(() => {
+    let active = true;
+    void storage.getItem(THEME_STORAGE_KEY).then((saved) => {
+      if (!active) return;
+      if (saved === 'light' || saved === 'dark') {
+        setColorSchemeState(saved);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const setColorScheme = useCallback((mode: ColorSchemeMode) => {
+    setColorSchemeState(mode);
+    void storage.setItem(THEME_STORAGE_KEY, mode);
+  }, []);
+
+  const toggleColorScheme = useCallback(() => {
+    setColorSchemeState((prev) => {
+      const next: ColorSchemeMode = prev === 'dark' ? 'light' : 'dark';
+      void storage.setItem(THEME_STORAGE_KEY, next);
+      return next;
+    });
+  }, []);
 
   const setAdaptive = useCallback((patch: Partial<AdaptiveDisplaySettings>) => {
     setAdaptiveState((prev) => ({
@@ -44,6 +91,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo<ThemeContextValue>(() => {
+    const palette = colorScheme === 'light' ? lightColors : darkColors;
+
     const scaleFont = (baseSize: number) => Math.round(baseSize * adaptive.fontScale);
 
     const bodyFont = (weight: 'regular' | 'medium' | 'semibold' | 'bold' = 'regular') => {
@@ -79,15 +128,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
 
     return {
+      colorScheme,
+      colors: palette,
+      setColorScheme,
+      toggleColorScheme,
       adaptive,
       setAdaptive,
       resetAdaptive,
       scaleFont,
       bodyFont,
       displayFont,
-      surfaceBorder: adaptive.highContrast ? colors.borderStrong : colors.borderSubtle,
+      surfaceBorder: adaptive.highContrast ? palette.borderStrong : palette.borderSubtle,
     };
-  }, [adaptive, resetAdaptive, setAdaptive]);
+  }, [adaptive, colorScheme, resetAdaptive, setAdaptive, setColorScheme, toggleColorScheme]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
