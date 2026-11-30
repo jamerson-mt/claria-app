@@ -8,7 +8,7 @@ import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { PulseDot } from '@/components/ui/PulseDot';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
-import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
+import { preloadSpeech, speakPtBr, stopSpeaking } from '@/features/speech/speechService';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { formatShiftLabel, getPairingPhrase } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
@@ -30,7 +30,7 @@ export default function StudentWaitingScreen() {
     clearTabletSession,
   } = useStudentSession();
 
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<'idle' | 'loading' | 'speaking'>('idle');
   const [caption, setCaption] = useState<string | null>(null);
   const [roomSheetOpen, setRoomSheetOpen] = useState(false);
   const redirectedRef = useRef(false);
@@ -42,6 +42,13 @@ export default function StudentWaitingScreen() {
       void stopSpeaking();
     };
   }, [initializeTablet]);
+
+  // Pré-aquece em segundo plano o áudio da Layla para o número exibido
+  useEffect(() => {
+    if (tabletStatus?.status === 'waiting' && tabletStatus.code) {
+      void preloadSpeech(getPairingPhrase(tabletStatus.code));
+    }
+  }, [tabletStatus?.code, tabletStatus?.status]);
 
   // Se o tablet já estiver pareado ou for liberado durante o polling, abre acolhimento
   useEffect(() => {
@@ -70,8 +77,9 @@ export default function StudentWaitingScreen() {
     const phrase = getPairingPhrase(tabletStatus.code);
     setCaption(phrase);
     await speakPtBr(phrase, {
-      onStart: () => setIsSpeaking(true),
-      onDone: () => setIsSpeaking(false),
+      onLoading: () => setVoicePhase('loading'),
+      onStart: () => setVoicePhase('speaking'),
+      onDone: () => setVoicePhase('idle'),
     });
   };
 
@@ -139,7 +147,7 @@ export default function StudentWaitingScreen() {
           ) : tabletStatus ? (
             <>
               <View
-                style={[styles.pairingCard, isSpeaking && styles.pairingCardSpeaking]}
+                style={[styles.pairingCard, voicePhase === 'speaking' && styles.pairingCardSpeaking]}
                 accessible
                 accessibilityLabel={`Seu número de hoje é ${tabletStatus.code}`}
               >
@@ -178,7 +186,13 @@ export default function StudentWaitingScreen() {
               </View>
 
               <Button
-                label={isSpeaking ? 'Falando seu número...' : 'Ouvir meu número'}
+                label={
+                  voicePhase === 'loading'
+                    ? 'Preparando voz...'
+                    : voicePhase === 'speaking'
+                      ? 'Falando seu número...'
+                      : 'Ouvir meu número'
+                }
                 onPress={() => void handleSpeakNumber()}
                 variant="primary"
                 size="studentPrimary"

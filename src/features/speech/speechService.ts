@@ -1,23 +1,91 @@
-import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import {
+  createAudioPlayer,
+  setAudioModeAsync,
+  type AudioPlayer,
+} from 'expo-audio';
 import * as Speech from 'expo-speech';
 import { Platform } from 'react-native';
-import { getApiBaseUrl } from '@/services/config';
+import { agentApi } from '@/features/agent/api';
 import type { SpeechPayload } from '@/features/agent/types';
+import { getApiBaseUrl } from '@/services/config';
 
 export interface SpeakOptions {
   rate?: number;
+  studentId?: string;
+  onLoading?: () => void;
   onStart?: () => void;
   onDone?: () => void;
 }
 
+interface CachedPreparedAudio {
+  url: string;
+  expiresAt: number;
+}
+
+const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const preparedAudioCache = new Map<string, CachedPreparedAudio>();
+
+let speechToken = 0;
+let audioModeConfigured = false;
 let activeWebAudio: HTMLAudioElement | null = null;
 let activeNativePlayer: AudioPlayer | null = null;
+let activeNativeSub: { remove: () => void } | null = null;
+
+function buildCacheKey(text: string, rate: number): string {
+  return `${getApiBaseUrl()}|${rate.toFixed(2)}|${text.trim()}`;
+}
+
+function isRealNeuralAudio(speech: SpeechPayload | null | undefined): speech is SpeechPayload {
+  return Boolean(
+    speech?.audio_url &&
+      speech.audio_mime_type &&
+      speech.audio_mime_type.toLowerCase() !== 'audio/wav'
+  );
+}
+
+function resolveFullAudioUrl(audioUrl: string): string {
+  return audioUrl.startsWith('http') ? audioUrl : `${getApiBaseUrl()}${audioUrl}`;
+}
+
+async function ensureNativeAudioMode(): Promise<void> {
+  if (Platform.OS === 'web' || audioModeConfigured) return;
+  try {
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+    });
+    audioModeConfigured = true;
+  } catch {
+    // Segue sem interromper reprodução caso o ambiente ignore audio mode
+  }
+}
+
+function cleanupNativePlayer(): void {
+  if (activeNativeSub) {
+    try {
+      activeNativeSub.remove();
+    } catch {
+      // noop
+    }
+    activeNativeSub = null;
+  }
+  if (activeNativePlayer) {
+    try {
+      activeNativePlayer.pause();
+      activeNativePlayer.remove();
+    } catch {
+      // noop
+    }
+    activeNativePlayer = null;
+  }
+}
 
 export async function stopSpeaking(): Promise<void> {
+  speechToken += 1;
+
   try {
     await Speech.stop();
   } catch {
-    // Ignora erro caso nada esteja sendo falado
+    // noop
   }
 
   if (activeWebAudio) {
@@ -30,27 +98,106 @@ export async function stopSpeaking(): Promise<void> {
     activeWebAudio = null;
   }
 
-  if (activeNativePlayer) {
-    try {
-      activeNativePlayer.pause();
-      activeNativePlayer.remove();
-    } catch {
-      // noop
-    }
-    activeNativePlayer = null;
-  }
+  cleanupNativePlayer();
 }
 
-export async function speakPtBr(text: string, options: SpeakOptions = {}): Promise<void> {
-  const clean = text.trim();
-  if (!clean) {
-    options.onDone?.();
-    return;
+async function playRemoteAudioUrl(
+  fullUrl: string,
+  token: number,
+  options: SpeakOptions
+): Promise<boolean> {
+  if (token !== speechToken) return false;
+
+  if (Platform.OS === 'web' && typeof Audio !== 'undefined') {
+    return new Promise<boolean>((resolve) => {
+      const audio = new Audio(fullUrl);
+      activeWebAudio = audio;
+      let settled = false;
+
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (activeWebAudio === audio) {
+          activeWebAudio = null;
+        }
+        if (ok) {
+          options.onDone?.();
+        }
+        resolve(ok);
+      };
+
+      audio.onplay = () => {
+        if (token === speechToken) {
+          options.onStart?.();
+        }
+      };
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+
+      audio.play().catch(() => finish(false));
+    });
   }
 
-  await stopSpeaking();
+  await ensureNativeAudioMode();
+  if (token !== speechToken) return false;
 
-  const rate = options.rate ?? 0.94;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let started = false;
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (safetyTimer) {
+        clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
+      cleanupNativePlayer();
+      if (ok) {
+        options.onDone?.();
+      }
+      resolve(ok);
+    };
+
+    try {
+      const player = createAudioPlayer(fullUrl, { updateInterval: 150 });
+      activeNativePlayer = player;
+
+      activeNativeSub = player.addListener('playbackStatusUpdate', (status) => {
+        if (token !== speechToken) {
+          finish(true);
+          return;
+        }
+        if (status.playing && !started) {
+          started = true;
+          options.onStart?.();
+        }
+        if (status.didJustFinish) {
+          finish(true);
+        }
+      });
+
+      // Fallback de segurança caso o player nunca reporte término
+      safetyTimer = setTimeout(() => {
+        finish(started);
+      }, 30_000);
+
+      player.play();
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+async function speakWithDeviceFallback(
+  text: string,
+  token: number,
+  options: SpeakOptions
+): Promise<void> {
+  if (token !== speechToken) return;
+  const rate = options.rate ?? 0.9;
+
   return new Promise<void>((resolve) => {
     let settled = false;
     const finish = () => {
@@ -62,7 +209,7 @@ export async function speakPtBr(text: string, options: SpeakOptions = {}): Promi
 
     try {
       options.onStart?.();
-      Speech.speak(clean, {
+      Speech.speak(text, {
         language: 'pt-BR',
         rate,
         pitch: 1.0,
@@ -76,10 +223,83 @@ export async function speakPtBr(text: string, options: SpeakOptions = {}): Promi
   });
 }
 
+async function resolveBackendLaylaAudioUrl(
+  text: string,
+  rate: number,
+  studentId?: string
+): Promise<string | null> {
+  const key = buildCacheKey(text, rate);
+  const cached = preparedAudioCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.url;
+  }
+
+  try {
+    const prepared = await agentApi.prepareSpeech({
+      text,
+      student_id: studentId,
+      speech_rate: rate,
+    });
+    if (isRealNeuralAudio(prepared) && prepared.audio_url) {
+      const fullUrl = resolveFullAudioUrl(prepared.audio_url);
+      preparedAudioCache.set(key, {
+        url: fullUrl,
+        expiresAt: Date.now() + CLIENT_CACHE_TTL_MS,
+      });
+      return fullUrl;
+    }
+  } catch {
+    // Backend indisponível ou ElevenLabs sem chave: segue para fallback local
+  }
+  return null;
+}
+
 /**
- * Reproduz a fala vinda do Agente ClarIA:
- * - Se o backend retornou áudio neural real (MP3 da ElevenLabs), reproduz diretamente.
- * - Se estiver em modo Mock (WAV silencioso) ou sem áudio, utiliza voz PT-BR nativa.
+ * Pré-aquece o áudio da Layla no backend em segundo plano (sem exibir erros).
+ */
+export async function preloadSpeech(
+  text: string,
+  options: { rate?: number; studentId?: string } = {}
+): Promise<void> {
+  const clean = text.trim();
+  if (!clean) return;
+  const rate = options.rate ?? 0.9;
+  await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
+}
+
+/**
+ * Fala em português usando prioritariamente a voz neural Layla servida pelo claria-backend
+ * (sem armazenar nenhuma chave da ElevenLabs no app), com fallback automático PT-BR.
+ */
+export async function speakPtBr(text: string, options: SpeakOptions = {}): Promise<void> {
+  const clean = text.trim();
+  if (!clean) {
+    options.onDone?.();
+    return;
+  }
+
+  await stopSpeaking();
+  const token = speechToken;
+  const rate = options.rate ?? 0.9;
+
+  options.onLoading?.();
+  const neuralUrl = await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
+  if (token !== speechToken) return;
+
+  if (neuralUrl) {
+    const played = await playRemoteAudioUrl(neuralUrl, token, options);
+    if (played || token !== speechToken) {
+      return;
+    }
+    // Se a URL em cache expirou no servidor, limpa o cache local e cai no fallback
+    preparedAudioCache.delete(buildCacheKey(clean, rate));
+  }
+
+  await speakWithDeviceFallback(clean, token, options);
+}
+
+/**
+ * Reproduz a fala já retornada em um payload do Agente ClarIA (ex.: /calibrate ou /interact).
  */
 export async function playAgentSpeech(
   speech: SpeechPayload | null | undefined,
@@ -89,50 +309,19 @@ export async function playAgentSpeech(
     return;
   }
 
-  const hasRealNeuralAudio =
-    Boolean(speech.audio_url) &&
-    Boolean(speech.audio_mime_type) &&
-    speech.audio_mime_type?.toLowerCase() !== 'audio/wav';
+  await stopSpeaking();
+  const token = speechToken;
 
-  if (hasRealNeuralAudio && speech.audio_url) {
-    await stopSpeaking();
-    const fullUrl = speech.audio_url.startsWith('http')
-      ? speech.audio_url
-      : `${getApiBaseUrl()}${speech.audio_url}`;
-
-    try {
-      if (Platform.OS === 'web' && typeof Audio !== 'undefined') {
-        await new Promise<void>((resolve, reject) => {
-          const audio = new Audio(fullUrl);
-          activeWebAudio = audio;
-          audio.onplay = () => options.onStart?.();
-          audio.onended = () => {
-            activeWebAudio = null;
-            options.onDone?.();
-            resolve();
-          };
-          audio.onerror = () => {
-            activeWebAudio = null;
-            reject(new Error('Falha ao reproduzir áudio neural na web.'));
-          };
-          audio.play().catch(reject);
-        });
-        return;
-      }
-
-      const player = createAudioPlayer(fullUrl);
-      activeNativePlayer = player;
-      options.onStart?.();
-      player.play();
+  if (isRealNeuralAudio(speech) && speech.audio_url) {
+    const fullUrl = resolveFullAudioUrl(speech.audio_url);
+    const played = await playRemoteAudioUrl(fullUrl, token, options);
+    if (played || token !== speechToken) {
       return;
-    } catch {
-      // Fallback transparente para síntese PT-BR nativa
     }
   }
 
-  await speakPtBr(speech.text, {
-    rate: speech.rate || options.rate || 0.94,
-    onStart: options.onStart,
-    onDone: options.onDone,
+  await speakWithDeviceFallback(speech.text, token, {
+    ...options,
+    rate: speech.rate || options.rate || 0.9,
   });
 }
