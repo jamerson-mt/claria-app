@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { accessApi } from '@/features/access/api';
 import type {
   PublicClassroomSummary,
@@ -38,6 +46,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   const { setAdaptive, resetAdaptive } = useClarIATheme();
 
   const [deviceId, setDeviceId] = useState<string | null>(null);
+  const deviceIdRef = useRef<string | null>(null);
   const [classrooms, setClassrooms] = useState<PublicClassroomSummary[]>([]);
   const [selectedClassroomId, setSelectedClassroomId] = useState<string | null>(null);
   const [tabletStatus, setTabletStatus] = useState<TabletStatusResponse | null>(null);
@@ -73,17 +82,19 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   );
 
   const ensureDeviceId = useCallback(async (): Promise<string> => {
-    if (deviceId) return deviceId;
+    if (deviceIdRef.current) return deviceIdRef.current;
     const saved = await storage.getItem(DEVICE_ID_KEY);
     if (saved) {
+      deviceIdRef.current = saved;
       setDeviceId(saved);
       return saved;
     }
     const generated = createDeviceId();
     await storage.setItem(DEVICE_ID_KEY, generated);
+    deviceIdRef.current = generated;
     setDeviceId(generated);
     return generated;
-  }, [deviceId]);
+  }, []);
 
   const initializeTablet = useCallback(
     async (preferredClassroomId?: string) => {

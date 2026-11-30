@@ -20,26 +20,34 @@ export default function StudentWelcomeScreen() {
   const greetedStudentRef = useRef<string | null>(null);
 
   const student = tabletStatus?.student ?? null;
+  const studentId = student?.id ?? null;
+  const studentName = student?.preferred_name ?? null;
 
   // Se o professor desvincular o aluno, volta automaticamente para a tela de espera com novo número
   useEffect(() => {
-    if (!tabletStatus || tabletStatus.status !== 'paired' || !student) {
+    if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
+      void stopSpeaking();
       router.replace('/student');
     }
-  }, [student, tabletStatus]);
+  }, [studentId, tabletStatus]);
 
+  // Saudação nominal dispara uma única vez por aluno (não é interrompida pelo polling)
   useEffect(() => {
-    if (!student) return;
-    if (greetedStudentRef.current !== student.id) {
-      greetedStudentRef.current = student.id;
-      const greeting = `Olá, ${student.preferred_name}! Tudo pronto para começarmos.`;
+    if (!studentId || !studentName) return;
+    if (greetedStudentRef.current !== studentId) {
+      greetedStudentRef.current = studentId;
+      const greeting = `Olá, ${studentName}! Tudo pronto para começarmos.`;
       setCaption(greeting);
-      void speakPtBr(greeting);
+      void speakPtBr(greeting, { studentId });
     }
+  }, [studentId, studentName]);
+
+  // Cancela áudio somente ao sair desta tela
+  useEffect(() => {
     return () => {
       void stopSpeaking();
     };
-  }, [student]);
+  }, []);
 
   useEffect(() => {
     const intervalId = setInterval(() => {
@@ -55,7 +63,7 @@ export default function StudentWelcomeScreen() {
   const handleReplay = () => {
     const greeting = `Olá, ${student.preferred_name}! Tudo pronto para começarmos.`;
     setCaption(greeting);
-    void speakPtBr(greeting);
+    void speakPtBr(greeting, { studentId: student.id });
   };
 
   const handleContinue = () => {

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ArrowLeft, Check, Mic, Type, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
@@ -35,15 +35,24 @@ export default function StudentCalibrationScreen() {
     return initial;
   });
   const [submitting, setSubmitting] = useState(false);
+  const handoffSpeechToSessionRef = useRef(false);
+  const hasStudent = Boolean(student);
 
   useEffect(() => {
-    if (!student) {
+    if (!hasStudent) {
+      void stopSpeaking();
       router.replace('/student');
     }
+  }, [hasStudent]);
+
+  // Interrompe áudio ao sair da tela, exceto na transição intencional para a sessão pronta
+  useEffect(() => {
     return () => {
-      void stopSpeaking();
+      if (!handoffSpeechToSessionRef.current) {
+        void stopSpeaking();
+      }
     };
-  }, [student]);
+  }, []);
 
   if (!student) {
     return null;
@@ -67,7 +76,7 @@ export default function StudentCalibrationScreen() {
     });
 
     if (willSelect) {
-      void speakPtBr(voiceFeedback);
+      void speakPtBr(voiceFeedback, { studentId: student.id });
     }
   };
 
@@ -120,11 +129,13 @@ export default function StudentCalibrationScreen() {
 
       applyStudentUpdate(updatedStudent, agentResponse?.ui_adaptations ?? null);
 
+      handoffSpeechToSessionRef.current = true;
       if (agentResponse?.speech) {
         void playAgentSpeech(agentResponse.speech);
       } else {
         void speakPtBr(
-          `Preferências aplicadas, ${student.preferred_name}. Tudo pronto para continuar.`
+          `Preferências aplicadas, ${student.preferred_name}. Tudo pronto para continuar.`,
+          { studentId: student.id }
         );
       }
 

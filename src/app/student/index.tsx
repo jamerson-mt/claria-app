@@ -38,10 +38,13 @@ export default function StudentWaitingScreen() {
   useEffect(() => {
     redirectedRef.current = false;
     void initializeTablet();
+  }, [initializeTablet]);
+
+  useEffect(() => {
     return () => {
       void stopSpeaking();
     };
-  }, [initializeTablet]);
+  }, []);
 
   // Pré-aquece em segundo plano o áudio da Layla para o número exibido
   useEffect(() => {

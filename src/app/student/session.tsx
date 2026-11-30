@@ -21,12 +21,14 @@ export default function StudentSessionScreen() {
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const student = tabletStatus?.student ?? null;
+  const studentId = student?.id ?? null;
 
   useEffect(() => {
-    if (!tabletStatus || tabletStatus.status !== 'paired' || !student) {
+    if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
+      void stopSpeaking();
       router.replace('/student');
     }
-  }, [student, tabletStatus]);
+  }, [studentId, tabletStatus]);
 
   useEffect(() => {
     const intervalId = setInterval(() => {
@@ -34,9 +36,15 @@ export default function StudentSessionScreen() {
     }, POLL_INTERVAL_MS);
     return () => {
       clearInterval(intervalId);
-      void stopSpeaking();
     };
   }, [refreshStatus]);
+
+  // Encerra áudio somente quando o estudante sair da tela de sessão
+  useEffect(() => {
+    return () => {
+      void stopSpeaking();
+    };
+  }, []);
 
   if (!student || !tabletStatus) {
     return null;
@@ -50,7 +58,7 @@ export default function StudentSessionScreen() {
   const handleModulePreview = (title: string) => {
     const message = `${title} já está com seu perfil adaptado pronto para a próxima etapa da ClarIA, ${student.preferred_name}.`;
     setFeedback(message);
-    void speakPtBr(message);
+    void speakPtBr(message, { studentId: student.id });
   };
 
   return (
