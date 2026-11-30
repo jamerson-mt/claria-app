@@ -1,25 +1,42 @@
 {
   "expo": {
-    "name": "claria-app",
+    "name": "ClarIA",
     "slug": "claria-app",
-    "version": "1.0.0",
-    "orientation": "portrait",
-    "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "scheme": "claria",
+    "version": "0.1.0",
+    "orientation": "default",
+    "icon": "./assets/claria-icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#050B14",
+    "splash": {
+      "image": "./assets/claria-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#050B14"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "br.edu.claria.app"
     },
     "android": {
+      "package": "br.edu.claria.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#050B14",
+        "foregroundImage": "./assets/claria-icon.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
+      "bundler": "metro",
+      "output": "single",
       "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-audio",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
     }
   }
 }

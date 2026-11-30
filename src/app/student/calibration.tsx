@@ -1,0 +1,374 @@
+import { router } from 'expo-router';
+import { ArrowLeft, Check, Mic, Type, Volume2 } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Badge } from '@/components/ui/Badge';
+import { BrandWordmark } from '@/components/ui/BrandWordmark';
+import { Button } from '@/components/ui/Button';
+import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { accessApi } from '@/features/access/api';
+import { agentApi } from '@/features/agent/api';
+import type { InteractionMode, LiteracyLevel } from '@/features/agent/types';
+import { playAgentSpeech, speakPtBr, stopSpeaking } from '@/features/speech/speechService';
+import { useStudentSession } from '@/features/student/StudentSessionContext';
+import {
+  CALIBRATION_OPTIONS,
+  type CalibrationOptionKey,
+} from '@/features/student/utils';
+import { useClarIATheme } from '@/theme/ThemeContext';
+import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
+
+export default function StudentCalibrationScreen() {
+  const { displayFont, bodyFont, scaleFont, setAdaptive } = useClarIATheme();
+  const { tabletStatus, applyStudentUpdate } = useStudentSession();
+  const student = tabletStatus?.student ?? null;
+
+  const [selected, setSelected] = useState<Set<CalibrationOptionKey>>(() => {
+    const initial = new Set<CalibrationOptionKey>();
+    if (student?.preferences) {
+      for (const pref of student.preferences) {
+        if (pref === 'ouvir' || pref === 'ler-maior' || pref === 'falar') {
+          initial.add(pref);
+        }
+      }
+    }
+    return initial;
+  });
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!student) {
+      router.replace('/student');
+    }
+    return () => {
+      void stopSpeaking();
+    };
+  }, [student]);
+
+  if (!student) {
+    return null;
+  }
+
+  const toggleOption = (optionKey: CalibrationOptionKey, voiceFeedback: string) => {
+    const next = new Set(selected);
+    const willSelect = !next.has(optionKey);
+    if (willSelect) {
+      next.add(optionKey);
+    } else {
+      next.delete(optionKey);
+    }
+    setSelected(next);
+
+    // Pré-visualização imediata ao selecionar "Ler Maior"
+    setAdaptive({
+      fontScale: next.has('ler-maior') ? 1.22 : 1,
+      useHyperlegible: next.has('ler-maior'),
+      highContrast: next.has('ler-maior'),
+    });
+
+    if (willSelect) {
+      void speakPtBr(voiceFeedback);
+    }
+  };
+
+  const handleFinish = async () => {
+    setSubmitting(true);
+    await stopSpeaking();
+
+    const chosen = Array.from(selected);
+    const finalPrefs = chosen.length > 0 ? chosen : ['ler-maior'];
+
+    const isNonLiterate = student.difficulties.some((d) =>
+      d.toLowerCase().includes('não alfabetiz')
+    );
+    const hasLowVision =
+      finalPrefs.includes('ler-maior') ||
+      student.difficulties.some((d) => d.toLowerCase().includes('baixa visão'));
+
+    const literacyLevel: LiteracyLevel = isNonLiterate ? 'iniciante' : 'intermediario';
+    const preferredModality: InteractionMode = finalPrefs.includes('falar')
+      ? 'voz_primeiro'
+      : finalPrefs.includes('ouvir')
+        ? 'hibrido'
+        : 'tradicional';
+
+    try {
+      // 1. Sincroniza calibragem no módulo Access (chamada ao vivo do professor)
+      const updatedStudent = await accessApi.syncStudentCalibration(student.id, finalPrefs, true);
+
+      // 2. Inicializa base MAPE-K no módulo Agent (totalmente isolado do Access)
+      let agentResponse = null;
+      try {
+        agentResponse = await agentApi.calibrate({
+          student_id: student.id,
+          literacy_level: literacyLevel,
+          preferred_modality: preferredModality,
+          font_scale: hasLowVision ? 1.3 : 1.1,
+          high_contrast: hasLowVision,
+          auto_read_aloud: finalPrefs.includes('ouvir') || finalPrefs.includes('falar'),
+          include_audio: true,
+          inline_audio_base64: false,
+          metadata: {
+            preferred_name: student.preferred_name,
+            difficulties: student.difficulties,
+            calibration_preferences: finalPrefs,
+          },
+        });
+      } catch {
+        // Módulo operacional escolar segue normalmente mesmo se IA estiver indisponível
+      }
+
+      applyStudentUpdate(updatedStudent, agentResponse?.ui_adaptations ?? null);
+
+      if (agentResponse?.speech) {
+        void playAgentSpeech(agentResponse.speech);
+      } else {
+        void speakPtBr(
+          `Preferências aplicadas, ${student.preferred_name}. Tudo pronto para continuar.`
+        );
+      }
+
+      router.replace('/student/session');
+    } catch {
+      // Fallback gracioso em caso de oscilação de rede
+      applyStudentUpdate({ ...student, calibrated: true, preferences: finalPrefs }, null);
+      router.replace('/student/session');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const renderIcon = (key: CalibrationOptionKey, isSelected: boolean) => {
+    const color = isSelected ? colors.accentCyan : colors.textPrimary;
+    switch (key) {
+      case 'ouvir':
+        return <Volume2 size={30} color={color} />;
+      case 'ler-maior':
+        return <Type size={30} color={color} />;
+      case 'falar':
+        return <Mic size={30} color={color} />;
+    }
+  };
+
+  return (
+    <ScreenContainer scroll maxWidth={720}>
+      <View style={styles.layout}>
+        {/* Header */}
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => {
+              void stopSpeaking();
+              router.back();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Voltar para a tela de boas-vindas"
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          >
+            <ArrowLeft size={18} color={colors.textSecondaryCard} />
+            <Text style={[styles.backText, { fontFamily: bodyFont('semibold') }]}>Voltar</Text>
+          </Pressable>
+
+          <Badge label="Calibragem • Tela 1" tone="cyan" />
+          <BrandWordmark size="sm" />
+        </View>
+
+        {/* Título e instrução */}
+        <View style={styles.intro}>
+          <Text
+            style={[
+              styles.title,
+              {
+                fontFamily: displayFont('bold'),
+                fontSize: scaleFont(30),
+                lineHeight: scaleFont(38),
+              },
+            ]}
+          >
+            Como fica mais confortável para você?
+          </Text>
+          <Text
+            style={[
+              styles.subtitle,
+              { fontFamily: bodyFont('regular'), fontSize: scaleFont(16) },
+            ]}
+          >
+            Toque em uma ou mais opções. Você pode alterar quando quiser.
+          </Text>
+        </View>
+
+        {/* Grade de preferências */}
+        <View style={styles.grid}>
+          {CALIBRATION_OPTIONS.map((opt) => {
+            const isSelected = selected.has(opt.key);
+            return (
+              <Pressable
+                key={opt.key}
+                onPress={() => toggleOption(opt.key, opt.voiceFeedback)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: isSelected }}
+                accessibilityLabel={`${opt.title}: ${opt.description}`}
+                style={({ pressed }) => [
+                  styles.optionCard,
+                  isSelected && styles.optionCardSelected,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <View style={[styles.checkCircle, isSelected && styles.checkCircleSelected]}>
+                  {isSelected ? <Check size={14} color={colors.accentInk} /> : null}
+                </View>
+
+                <View style={[styles.iconWrap, isSelected && styles.iconWrapSelected]}>
+                  {renderIcon(opt.key, isSelected)}
+                </View>
+
+                <Text
+                  style={[
+                    styles.optionTitle,
+                    { fontFamily: displayFont('bold'), fontSize: scaleFont(20) },
+                  ]}
+                >
+                  {opt.title}
+                </Text>
+                <Text
+                  style={[
+                    styles.optionDesc,
+                    { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
+                  ]}
+                >
+                  {opt.description}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Confirmação */}
+        <View style={styles.footer}>
+          <Button
+            label="Aplicar e continuar"
+            onPress={() => void handleFinish()}
+            loading={submitting}
+            variant="primary"
+            size="studentPrimary"
+            style={styles.finishBtn}
+          />
+        </View>
+      </View>
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  layout: {
+    flex: 1,
+    gap: spacing.xl,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    minHeight: touchTargets.student,
+  },
+  backBtn: {
+    minHeight: touchTargets.student,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  backText: {
+    color: colors.textSecondaryCard,
+    fontSize: 15,
+  },
+  intro: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  title: {
+    color: colors.textPrimary,
+    textAlign: 'center',
+    letterSpacing: -0.5,
+  },
+  subtitle: {
+    color: colors.textSecondaryCard,
+    textAlign: 'center',
+    maxWidth: 480,
+    lineHeight: 24,
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing.md,
+  },
+  optionCard: {
+    flexGrow: 1,
+    flexBasis: 190,
+    minHeight: 196,
+    backgroundColor: colors.bgSurface,
+    borderRadius: radii.xl,
+    borderWidth: 1.5,
+    borderColor: colors.borderSubtle,
+    padding: spacing.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    position: 'relative',
+  },
+  optionCardSelected: {
+    backgroundColor: colors.accentCyanSoft,
+    borderColor: colors.accentCyan,
+  },
+  checkCircle: {
+    position: 'absolute',
+    top: spacing.md,
+    right: spacing.md,
+    width: 24,
+    height: 24,
+    borderRadius: radii.pill,
+    borderWidth: 1.5,
+    borderColor: colors.borderMedium,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkCircleSelected: {
+    backgroundColor: colors.accentCyan,
+    borderColor: colors.accentCyan,
+  },
+  iconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: radii.lg,
+    backgroundColor: colors.bgSurfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xxs,
+  },
+  iconWrapSelected: {
+    backgroundColor: 'rgba(34, 211, 238, 0.16)',
+  },
+  optionTitle: {
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  optionDesc: {
+    color: colors.textSecondaryCard,
+    textAlign: 'center',
+  },
+  footer: {
+    alignItems: 'center',
+    paddingTop: spacing.sm,
+  },
+  finishBtn: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: radii.lg,
+  },
+  pressed: {
+    opacity: 0.86,
+    transform: [{ scale: 0.99 }],
+  },
+});
