@@ -6,7 +6,13 @@ import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { VoiceAssistantBar } from '@/components/ui/VoiceAssistantBar';
+import type { AgentInteractionResponse, UIContext } from '@/features/agent/types';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
+import {
+  useVoiceInteraction,
+  type VoiceActionOutcome,
+} from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
@@ -14,12 +20,14 @@ import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens'
 const POLL_INTERVAL_MS = 3500;
 
 export default function StudentWelcomeScreen() {
-  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont, setColorScheme } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
+    isVoiceInputPreferred,
     refreshStatus,
     planAndRecordScreenEntry,
+    getAgentDialogueMetadata,
     unlinkSelf,
   } = useStudentSession();
 
@@ -86,11 +94,8 @@ export default function StudentWelcomeScreen() {
     return () => clearInterval(intervalId);
   }, [refreshStatus]);
 
-  if (!student || !tabletStatus) {
-    return null;
-  }
-
-  const handleReplay = () => {
+  const replayWelcome = () => {
+    if (!student) return;
     const ctaPhrase = student.calibrated ? 'continuar estudos' : 'começar';
     const greeting = `Olá, ${student.preferred_name}! Tudo pronto para começarmos. Toque em ${ctaPhrase} quando quiser.`;
     void speakPtBr(greeting, {
@@ -109,8 +114,76 @@ export default function StudentWelcomeScreen() {
     });
   };
 
+  const voice = useVoiceInteraction({
+    studentId,
+    autoListenEnabled: isVoiceInputPreferred,
+    getUiContext: (): UIContext => ({
+      current_screen: 'student_welcome',
+      available_options: [
+        {
+          id: 'cta',
+          label: student?.calibrated ? 'continuar' : 'começar',
+          text: student?.calibrated ? 'Continuar estudos' : 'Começar',
+        },
+        { id: 'calibration', label: 'ajustes', text: 'Abrir ajustes de tela e voz' },
+        { id: 'theme-light', label: 'claro', text: 'Tema claro' },
+        { id: 'theme-dark', label: 'escuro', text: 'Tema escuro' },
+      ],
+      available_actions: [
+        'SELECT_OPTION',
+        'NAVIGATE',
+        'REPEAT_AUDIO',
+        'REQUEST_HINT',
+        'HIGHLIGHT_ELEMENT',
+        'EXIT_ACTIVITY',
+        'TOGGLE_MIC',
+      ],
+      extra: {
+        student_name: student?.preferred_name ?? '',
+        is_calibrated: Boolean(student?.calibrated),
+        dialogue_memory: getAgentDialogueMetadata(),
+      },
+    }),
+    onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
+      for (const action of response.frontend_actions) {
+        if (action.target_id === 'theme-light') {
+          setColorScheme('light');
+        } else if (action.target_id === 'theme-dark') {
+          setColorScheme('dark');
+        } else if (action.type === 'EXIT_ACTIVITY') {
+          setUnlinkSheetOpen(true);
+        } else if (action.type === 'REPEAT_AUDIO') {
+          replayWelcome();
+          return { skipDefaultSpeech: true };
+        } else if (action.type === 'NAVIGATE') {
+          const route = String(action.params?.route ?? '');
+          if (route === '/student/session' || route === '/student/calibration') {
+            setSpotlight('cta');
+            return {
+              willNavigate: true,
+              afterSpeechAction: () => {
+                setSpotlight(null);
+                router.push(route);
+              },
+            };
+          }
+        }
+      }
+      return {};
+    },
+  });
+
+  if (!student || !tabletStatus) {
+    return null;
+  }
+
+  const handleReplay = () => {
+    replayWelcome();
+  };
+
   const handleContinue = () => {
     void stopSpeaking();
+    void voice.cancelListening();
     if (student.calibrated) {
       router.push('/student/session');
     } else {
@@ -121,6 +194,7 @@ export default function StudentWelcomeScreen() {
   const handleConfirmUnlink = async () => {
     setUnlinking(true);
     try {
+      await voice.cancelListening();
       await unlinkSelf();
       setUnlinkSheetOpen(false);
       router.replace('/student');
@@ -206,6 +280,16 @@ export default function StudentWelcomeScreen() {
         </View>
 
         <View style={styles.footer}>
+          <VoiceAssistantBar
+            phase={voice.phase}
+            audioLevel={voice.audioLevel}
+            durationSeconds={voice.durationSeconds}
+            statusText={voice.statusText}
+            emphasized={isVoiceInputPreferred}
+            onPressMain={() => void voice.toggleListening()}
+            onCancel={() => void voice.cancelListening()}
+          />
+
           <Pressable
             onPress={() => setUnlinkSheetOpen(true)}
             accessibilityRole="button"
@@ -327,6 +411,7 @@ const createStyles = (c: ColorPalette) =>
     },
     footer: {
       alignItems: 'center',
+      gap: spacing.sm,
       paddingBottom: spacing.xs,
     },
     unlinkLink: {

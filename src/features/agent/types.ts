@@ -5,6 +5,87 @@
 export type LiteracyLevel = 'iniciante' | 'intermediario' | 'avancado';
 export type InteractionMode = 'tradicional' | 'hibrido' | 'voz_primeiro';
 export type TextComplexity = 'padrao' | 'simples' | 'muito_simples';
+export type InputModality = 'text' | 'voice' | 'system';
+
+export type FrontendActionType =
+  | 'SELECT_OPTION'
+  | 'SUBMIT_ANSWER'
+  | 'NEXT_QUESTION'
+  | 'PREVIOUS_QUESTION'
+  | 'REPEAT_AUDIO'
+  | 'REQUEST_HINT'
+  | 'NAVIGATE'
+  | 'SCROLL'
+  | 'HIGHLIGHT_ELEMENT'
+  | 'TOGGLE_MIC'
+  | 'EXIT_ACTIVITY';
+
+export interface UIOption {
+  id: string;
+  label: string;
+  text?: string;
+}
+
+export interface UIContext {
+  current_screen: string;
+  question_id?: string | null;
+  question_prompt?: string | null;
+  available_options?: UIOption[];
+  available_actions?: FrontendActionType[];
+  extra?: Record<string, unknown>;
+}
+
+export interface FrontendAction {
+  type: FrontendActionType;
+  target_id: string | null;
+  params: Record<string, unknown>;
+  requires_confirmation: boolean;
+  confidence: number;
+}
+
+export interface PedagogicMetadata {
+  prompt_version: string;
+  scaffolding_level: number;
+  pedagogic_strategy: string;
+  detected_symptoms: string[];
+  adaptation_reasons: string[];
+  llm_provider: string | null;
+  stt_provider: string | null;
+  tts_provider: string | null;
+}
+
+export interface VoiceInteractPayload {
+  student_id: string;
+  session_id?: string | null;
+  ui_context?: UIContext | null;
+  subject_context?: string | null;
+  language?: string;
+  include_audio?: boolean;
+  inline_audio_base64?: boolean;
+}
+
+export interface AgentInteractRequest {
+  student_id: string;
+  session_id?: string | null;
+  message: string;
+  ui_context?: UIContext | null;
+  subject_context?: string | null;
+  include_audio?: boolean;
+  inline_audio_base64?: boolean;
+}
+
+export interface AgentInteractionResponse {
+  session_id: string;
+  interaction_id: string | null;
+  input_modality: InputModality;
+  transcript: string | null;
+  transcript_confidence: number | null;
+  assistant_message: string;
+  ui_adaptations: UIAdaptations;
+  frontend_actions: FrontendAction[];
+  speech: SpeechPayload;
+  pedagogic_metadata: PedagogicMetadata;
+}
 
 export interface UIAdaptations {
   interaction_mode: InteractionMode;

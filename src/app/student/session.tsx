@@ -7,7 +7,13 @@ import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
+import { VoiceAssistantBar } from '@/components/ui/VoiceAssistantBar';
+import type { AgentInteractionResponse, UIContext } from '@/features/agent/types';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
+import {
+  useVoiceInteraction,
+  type VoiceActionOutcome,
+} from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { CALIBRATION_LABELS } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
@@ -18,12 +24,14 @@ const POLL_INTERVAL_MS = 4000;
 type ModuleKey = 'experiencia' | 'leitura';
 
 export default function StudentSessionScreen() {
-  const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont, setColorScheme } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
+    isVoiceInputPreferred,
     refreshStatus,
     planAndRecordScreenEntry,
+    getAgentDialogueMetadata,
     unlinkSelf,
   } = useStudentSession();
 
@@ -85,6 +93,100 @@ export default function StudentSessionScreen() {
     };
   }, []);
 
+  const replaySessionOverview = () => {
+    if (!student) return;
+    const text = `Sessão pronta, ${student.preferred_name}. Você pode escolher Experiência ClarIA para letras e palavras, Leitura e Compreensão para textos, ou tocar em Ajustes.`;
+    void speakPtBr(text, {
+      studentId: student.id,
+      cues: [
+        { match: `Sessão pronta, ${student.preferred_name}`, targetId: 'heading' },
+        { match: 'Experiência ClarIA', targetId: 'experiencia' },
+        { match: 'Leitura e Compreensão', targetId: 'leitura' },
+        { match: 'Ajustes', targetId: 'adjust' },
+      ],
+      onHighlightChange: setSpotlight,
+      onDone: () => setSpotlight(null),
+    });
+  };
+
+  const voice = useVoiceInteraction({
+    studentId,
+    autoListenEnabled: isVoiceInputPreferred,
+    getUiContext: (): UIContext => ({
+      current_screen: 'student_session',
+      available_options: [
+        {
+          id: 'experiencia',
+          label: 'experiência',
+          text: 'Experiência ClarIA: letras, palavras e soletração',
+        },
+        {
+          id: 'leitura',
+          label: 'leitura',
+          text: 'Leitura e Compreensão de textos do cotidiano',
+        },
+        { id: 'adjust', label: 'ajustes', text: 'Abrir ajustes de tela e voz' },
+        { id: 'theme-light', label: 'claro', text: 'Tema claro' },
+        { id: 'theme-dark', label: 'escuro', text: 'Tema escuro' },
+      ],
+      available_actions: [
+        'SELECT_OPTION',
+        'NAVIGATE',
+        'REPEAT_AUDIO',
+        'REQUEST_HINT',
+        'HIGHLIGHT_ELEMENT',
+        'EXIT_ACTIVITY',
+        'TOGGLE_MIC',
+      ],
+      extra: {
+        student_name: student?.preferred_name ?? '',
+        is_calibrated: Boolean(student?.calibrated),
+        dialogue_memory: getAgentDialogueMetadata(),
+      },
+    }),
+    onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
+      for (const action of response.frontend_actions) {
+        if (action.target_id === 'experiencia' || action.target_id === 'leitura') {
+          const target = action.target_id;
+          setSpotlight(target);
+          return {
+            afterSpeechAction: () =>
+              setSpotlight((curr) => (curr === target ? null : curr)),
+          };
+        }
+        if (action.target_id === 'theme-light') {
+          setColorScheme('light');
+        } else if (action.target_id === 'theme-dark') {
+          setColorScheme('dark');
+        } else if (action.type === 'EXIT_ACTIVITY') {
+          setUnlinkSheetOpen(true);
+        } else if (action.type === 'REPEAT_AUDIO') {
+          replaySessionOverview();
+          return { skipDefaultSpeech: true };
+        } else if (action.type === 'NAVIGATE') {
+          const route = String(action.params?.route ?? '');
+          if (route === '/student/calibration') {
+            setSpotlight('adjust');
+            return {
+              willNavigate: true,
+              afterSpeechAction: () => {
+                setSpotlight(null);
+                router.push('/student/calibration');
+              },
+            };
+          }
+          if (route === '/student/welcome') {
+            return {
+              willNavigate: true,
+              afterSpeechAction: () => router.replace('/student/welcome'),
+            };
+          }
+        }
+      }
+      return {};
+    },
+  });
+
   if (!student || !tabletStatus) {
     return null;
   }
@@ -95,6 +197,7 @@ export default function StudentSessionScreen() {
       : ['Texto ampliado', 'Toque facilitado'];
 
   const handleModulePress = (key: ModuleKey, title: string) => {
+    void voice.cancelListening();
     const message = `${title} já está com seu perfil adaptado pronto para a próxima etapa da ClarIA, ${student.preferred_name}.`;
     setSpotlight(key);
     void speakPtBr(message, {
@@ -107,6 +210,7 @@ export default function StudentSessionScreen() {
   const handleConfirmUnlink = async () => {
     setUnlinking(true);
     try {
+      await voice.cancelListening();
       await unlinkSelf();
       setUnlinkSheetOpen(false);
       router.replace('/student');
@@ -284,6 +388,16 @@ export default function StudentSessionScreen() {
         </View>
 
         <View style={styles.footer}>
+          <VoiceAssistantBar
+            phase={voice.phase}
+            audioLevel={voice.audioLevel}
+            durationSeconds={voice.durationSeconds}
+            statusText={voice.statusText}
+            emphasized={isVoiceInputPreferred}
+            onPressMain={() => void voice.toggleListening()}
+            onCancel={() => void voice.cancelListening()}
+          />
+
           <Pressable
             onPress={() => setUnlinkSheetOpen(true)}
             accessibilityRole="button"
@@ -465,6 +579,7 @@ const createStyles = (c: ColorPalette) =>
     },
     footer: {
       alignItems: 'center',
+      gap: spacing.sm,
       paddingTop: spacing.md,
     },
     unlinkLink: {

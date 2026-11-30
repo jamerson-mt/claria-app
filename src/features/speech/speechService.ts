@@ -43,7 +43,7 @@ const DEFAULT_EJA_SPEECH_RATE = 0.96;
 const preparedAudioCache = new Map<string, CachedPreparedAudio>();
 
 let speechToken = 0;
-let audioModeConfigured = false;
+let currentNativeAudioMode: 'playback' | 'recording' | null = null;
 let activeWebAudio: HTMLAudioElement | null = null;
 let activeWebRafId: number | null = null;
 let activeNativePlayer: AudioPlayer | null = null;
@@ -139,16 +139,28 @@ function resolveFullAudioUrl(audioUrl: string): string {
   return audioUrl.startsWith('http') ? audioUrl : `${getApiBaseUrl()}${audioUrl}`;
 }
 
-async function ensureNativeAudioMode(): Promise<void> {
-  if (Platform.OS === 'web' || audioModeConfigured) return;
+/**
+ * Alterna a sessão de áudio nativa entre gravação (microfone) e reprodução (alto-falante).
+ * Essencial no iOS/Android para que a voz da Layla volte ao alto-falante principal após gravar.
+ */
+export async function setNativeAudioSessionMode(
+  mode: 'playback' | 'recording'
+): Promise<void> {
+  if (Platform.OS === 'web' || currentNativeAudioMode === mode) return;
   try {
     await setAudioModeAsync({
+      allowsRecording: mode === 'recording',
       playsInSilentMode: true,
+      shouldRouteThroughEarpiece: false,
     });
-    audioModeConfigured = true;
+    currentNativeAudioMode = mode;
   } catch {
-    // Segue sem interromper reprodução caso o ambiente ignore audio mode
+    // Segue sem interromper caso o dispositivo ignore alguma flag de áudio
   }
+}
+
+async function ensureNativeAudioMode(): Promise<void> {
+  await setNativeAudioSessionMode('playback');
 }
 
 function cleanupWebRaf(): void {

@@ -6,10 +6,20 @@ import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
+import { VoiceAssistantBar } from '@/components/ui/VoiceAssistantBar';
 import { accessApi } from '@/features/access/api';
 import { agentApi } from '@/features/agent/api';
-import type { InteractionMode, LiteracyLevel } from '@/features/agent/types';
+import type {
+  AgentInteractionResponse,
+  InteractionMode,
+  LiteracyLevel,
+  UIContext,
+} from '@/features/agent/types';
 import { playAgentSpeech, speakPtBr, stopSpeaking } from '@/features/speech/speechService';
+import {
+  useVoiceInteraction,
+  type VoiceActionOutcome,
+} from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import {
   CALIBRATION_OPTIONS,
@@ -25,11 +35,12 @@ import {
 } from '@/theme/tokens';
 
 export default function StudentCalibrationScreen() {
-  const { colors, displayFont, bodyFont, scaleFont, setAdaptive } = useClarIATheme();
+  const { colors, displayFont, bodyFont, scaleFont, setAdaptive, setColorScheme } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
     isVoiceCompanionActive,
+    isVoiceInputPreferred,
     applyStudentUpdate,
     planAndRecordScreenEntry,
     markDialogueFacts,
@@ -98,11 +109,10 @@ export default function StudentCalibrationScreen() {
     };
   }, []);
 
-  if (!student) {
-    return null;
-  }
-
-  const toggleOption = (optionKey: CalibrationOptionKey, voiceFeedback: string) => {
+  const applyToggleOption = (
+    optionKey: CalibrationOptionKey,
+    voiceFeedback?: string
+  ) => {
     const next = new Set(selected);
     const willSelect = !next.has(optionKey);
     if (willSelect) {
@@ -118,32 +128,125 @@ export default function StudentCalibrationScreen() {
       highContrast: next.has('ler-maior'),
     });
 
-    if (willSelect) {
-      void speakPtBr(voiceFeedback, {
-        studentId: student.id,
-        onLoading: () => setSpotlight(optionKey),
-        onStart: () => setSpotlight(optionKey),
-        onDone: () => setSpotlight((curr) => (curr === optionKey ? null : curr)),
-      });
-    } else if (spotlight === optionKey) {
-      void stopSpeaking();
-      setSpotlight(null);
+    if (voiceFeedback && student) {
+      if (willSelect) {
+        void speakPtBr(voiceFeedback, {
+          studentId: student.id,
+          onLoading: () => setSpotlight(optionKey),
+          onStart: () => setSpotlight(optionKey),
+          onDone: () => setSpotlight((curr) => (curr === optionKey ? null : curr)),
+        });
+      } else if (spotlight === optionKey) {
+        void stopSpeaking();
+        setSpotlight(null);
+      }
     }
   };
 
-  const handleThemeChange = (mode: ColorSchemeMode) => {
-    if (isVoiceCompanionActive || selected.has('ouvir')) {
-      void speakPtBr(mode === 'light' ? 'Tema claro ativado.' : 'Tema escuro ativado.', {
-        studentId: student.id,
-        onStart: () => setSpotlight('theme'),
-        onDone: () => setSpotlight((curr) => (curr === 'theme' ? null : curr)),
-      });
-    }
+  const replayCalibrationGuide = () => {
+    if (!student) return;
+    const text =
+      'Aqui nos ajustes você pode escolher Ouvir a ClarIA, Ler maior, ou Falar com a ClarIA. Também pode trocar a aparência da tela entre claro e escuro, e tocar em Aplicar e continuar.';
+    void speakPtBr(text, {
+      studentId: student.id,
+      cues: [
+        { match: 'Ouvir a ClarIA', targetId: 'ouvir' },
+        { match: 'Ler maior', targetId: 'ler-maior' },
+        { match: 'Falar com a ClarIA', targetId: 'falar' },
+        { match: 'aparência da tela', targetId: 'theme' },
+        { match: 'Aplicar e continuar', targetId: 'finish' },
+      ],
+      onHighlightChange: setSpotlight,
+      onDone: () => setSpotlight(null),
+    });
   };
+
+  const handleFinishRef = useRef<() => Promise<void>>(async () => {});
+
+  const voice = useVoiceInteraction({
+    studentId,
+    autoListenEnabled: isVoiceInputPreferred || selected.has('falar'),
+    getUiContext: (): UIContext => ({
+      current_screen: 'student_calibration',
+      available_options: [
+        { id: 'ouvir', label: 'ouvir', text: 'Ouvir a ClarIA em voz alta' },
+        { id: 'ler-maior', label: 'ler maior', text: 'Aumentar tamanho das letras' },
+        { id: 'falar', label: 'falar', text: 'Falar com a ClarIA usando microfone' },
+        { id: 'theme-light', label: 'claro', text: 'Tema claro' },
+        { id: 'theme-dark', label: 'escuro', text: 'Tema escuro' },
+        { id: 'finish', label: 'aplicar', text: 'Aplicar ajustes e continuar' },
+      ],
+      available_actions: [
+        'SELECT_OPTION',
+        'NAVIGATE',
+        'REPEAT_AUDIO',
+        'REQUEST_HINT',
+        'HIGHLIGHT_ELEMENT',
+        'TOGGLE_MIC',
+      ],
+      extra: {
+        student_name: student?.preferred_name ?? '',
+        is_calibrated: Boolean(student?.calibrated),
+        selected_preferences: Array.from(selected),
+        dialogue_memory: getAgentDialogueMetadata(),
+      },
+    }),
+    onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
+      for (const action of response.frontend_actions) {
+        if (
+          action.target_id === 'ouvir' ||
+          action.target_id === 'ler-maior' ||
+          action.target_id === 'falar'
+        ) {
+          const target = action.target_id;
+          applyToggleOption(target);
+          setSpotlight(target);
+          return {
+            afterSpeechAction: () =>
+              setSpotlight((curr) => (curr === target ? null : curr)),
+          };
+        }
+        if (action.target_id === 'theme-light') {
+          setColorScheme('light');
+          setSpotlight('theme');
+          return {
+            afterSpeechAction: () =>
+              setSpotlight((curr) => (curr === 'theme' ? null : curr)),
+          };
+        }
+        if (action.target_id === 'theme-dark') {
+          setColorScheme('dark');
+          setSpotlight('theme');
+          return {
+            afterSpeechAction: () =>
+              setSpotlight((curr) => (curr === 'theme' ? null : curr)),
+          };
+        }
+        if (action.target_id === 'finish') {
+          setSpotlight('finish');
+          void handleFinishRef.current();
+          return { skipDefaultSpeech: true, willNavigate: true };
+        }
+        if (action.type === 'REPEAT_AUDIO') {
+          replayCalibrationGuide();
+          return { skipDefaultSpeech: true };
+        }
+        if (action.type === 'NAVIGATE' && action.params?.route === 'back') {
+          return {
+            willNavigate: true,
+            afterSpeechAction: () => router.back(),
+          };
+        }
+      }
+      return {};
+    },
+  });
 
   const handleFinish = async () => {
+    if (!student) return;
     setSubmitting(true);
     setSpotlight(null);
+    await voice.cancelListening();
     await stopSpeaking();
 
     const chosen = Array.from(selected);
@@ -213,6 +316,28 @@ export default function StudentCalibrationScreen() {
       router.replace('/student/session');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  useEffect(() => {
+    handleFinishRef.current = handleFinish;
+  });
+
+  if (!student) {
+    return null;
+  }
+
+  const toggleOption = (optionKey: CalibrationOptionKey, voiceFeedback: string) => {
+    applyToggleOption(optionKey, voiceFeedback);
+  };
+
+  const handleThemeChange = (mode: ColorSchemeMode) => {
+    if (isVoiceCompanionActive || selected.has('ouvir')) {
+      void speakPtBr(mode === 'light' ? 'Tema claro ativado.' : 'Tema escuro ativado.', {
+        studentId: student.id,
+        onStart: () => setSpotlight('theme'),
+        onDone: () => setSpotlight((curr) => (curr === 'theme' ? null : curr)),
+      });
     }
   };
 
@@ -346,6 +471,16 @@ export default function StudentCalibrationScreen() {
             variant="primary"
             size="studentPrimary"
             style={[styles.finishBtn, spotlight === 'finish' && styles.finishBtnSpotlight]}
+          />
+
+          <VoiceAssistantBar
+            phase={voice.phase}
+            audioLevel={voice.audioLevel}
+            durationSeconds={voice.durationSeconds}
+            statusText={voice.statusText}
+            emphasized={isVoiceInputPreferred || selected.has('falar')}
+            onPressMain={() => void voice.toggleListening()}
+            onCancel={() => void voice.cancelListening()}
           />
         </View>
       </View>
@@ -488,6 +623,7 @@ const createStyles = (c: ColorPalette) =>
     },
     footer: {
       alignItems: 'center',
+      gap: spacing.md,
       paddingTop: spacing.xs,
     },
     finishBtn: {

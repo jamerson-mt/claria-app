@@ -63,6 +63,7 @@ interface StudentSessionContextValue {
   tabletStatus: TabletStatusResponse | null;
   adaptations: UIAdaptations | null;
   isVoiceCompanionActive: boolean;
+  isVoiceInputPreferred: boolean;
   isLoading: boolean;
   error: string | null;
   initializeTablet: (preferredClassroomId?: string) => Promise<void>;
@@ -269,6 +270,16 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
     [adaptations, tabletStatus?.student]
   );
 
+  const isVoiceInputPreferred = useMemo(() => {
+    const student = tabletStatus?.student ?? null;
+    if (!student) return false;
+    return (
+      student.preferences.includes('falar') ||
+      adaptations?.interaction_mode === 'voz_primeiro' ||
+      Boolean(adaptations?.auto_listen_after_speech)
+    );
+  }, [adaptations, tabletStatus?.student]);
+
   const currentStudent = tabletStatus?.student ?? null;
 
   const planAndRecordScreenEntry = useCallback(
@@ -356,6 +367,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       tabletStatus,
       adaptations,
       isVoiceCompanionActive,
+      isVoiceInputPreferred,
       isLoading,
       error,
       initializeTablet,
@@ -379,6 +391,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       initializeTablet,
       isLoading,
       isVoiceCompanionActive,
+      isVoiceInputPreferred,
       markDialogueFacts,
       planAndRecordScreenEntry,
       refreshStatus,
