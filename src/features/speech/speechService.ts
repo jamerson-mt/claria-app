@@ -23,7 +23,7 @@ interface CachedPreparedAudio {
 }
 
 const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
-const DEFAULT_EJA_SPEECH_RATE = 0.88;
+const DEFAULT_EJA_SPEECH_RATE = 0.96;
 const preparedAudioCache = new Map<string, CachedPreparedAudio>();
 
 let speechToken = 0;
