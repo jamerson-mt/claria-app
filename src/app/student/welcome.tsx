@@ -8,7 +8,10 @@ import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import type { AgentInteractionResponse, UIContext } from '@/features/agent/types';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
-import { useStudentVoice } from '@/features/speech/StudentVoiceContext';
+import {
+  extractCalibrationCommands,
+  useStudentVoice,
+} from '@/features/speech/StudentVoiceContext';
 import type { VoiceActionOutcome } from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { useClarIATheme } from '@/theme/ThemeContext';
@@ -29,6 +32,7 @@ export default function StudentWelcomeScreen() {
   const {
     registerScreen,
     updateScreenRegistration,
+    enqueueCalibrationMacro,
     scheduleAutoListen,
     cancelListening,
   } = useStudentVoice();
@@ -91,6 +95,7 @@ export default function StudentWelcomeScreen() {
         available_actions: [
           'SELECT_OPTION',
           'NAVIGATE',
+          'SET_PREFERENCE',
           'REPEAT_AUDIO',
           'REQUEST_HINT',
           'HIGHLIGHT_ELEMENT',
@@ -100,29 +105,56 @@ export default function StudentWelcomeScreen() {
         extra: {
           student_name: student?.preferred_name ?? '',
           is_calibrated: Boolean(student?.calibrated),
+          active_preferences: student?.preferences ?? [],
           dialogue_memory: getAgentDialogueMetadata(),
         },
       }),
       onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
+        const prefCommands = extractCalibrationCommands(response.frontend_actions);
+        const hasOptionCommands = prefCommands.some((cmd) => cmd.kind === 'option');
+        const navAction = response.frontend_actions.find((a) => a.type === 'NAVIGATE');
+        const navRoute = String(navAction?.params?.route ?? '');
+
+        // Se o aluno pediu para ativar/desativar ouvir, ler-maior ou falar estando no início,
+        // a ClarIA avança até Ajustes, executa visualmente, aplica e retorna automaticamente!
+        if (hasOptionCommands) {
+          const returnRoute: '/student/session' | '/student/welcome' =
+            navRoute === '/student/session' ? '/student/session' : '/student/welcome';
+          enqueueCalibrationMacro({
+            commands: prefCommands,
+            returnRoute,
+            autoApply: true,
+          });
+          setSpotlight('cta');
+          return {
+            willNavigate: true,
+            afterSpeechAction: () => {
+              setSpotlight(null);
+              router.push('/student/calibration');
+            },
+          };
+        }
+
+        for (const cmd of prefCommands) {
+          if (cmd.kind === 'theme') {
+            setColorScheme(cmd.mode);
+          }
+        }
+
         for (const action of response.frontend_actions) {
-          if (action.target_id === 'theme-light') {
-            setColorScheme('light');
-          } else if (action.target_id === 'theme-dark') {
-            setColorScheme('dark');
-          } else if (action.type === 'EXIT_ACTIVITY') {
+          if (action.type === 'EXIT_ACTIVITY') {
             setUnlinkSheetOpen(true);
           } else if (action.type === 'REPEAT_AUDIO') {
             replayWelcome();
             return { skipDefaultSpeech: true };
           } else if (action.type === 'NAVIGATE') {
-            const route = String(action.params?.route ?? '');
-            if (route === '/student/session' || route === '/student/calibration') {
+            if (navRoute === '/student/session' || navRoute === '/student/calibration') {
               setSpotlight('cta');
               return {
                 willNavigate: true,
                 afterSpeechAction: () => {
                   setSpotlight(null);
-                  router.push(route);
+                  router.push(navRoute);
                 },
               };
             }
@@ -131,7 +163,7 @@ export default function StudentWelcomeScreen() {
         return {};
       },
     }),
-    [getAgentDialogueMetadata, replayWelcome, setColorScheme, student]
+    [enqueueCalibrationMacro, getAgentDialogueMetadata, replayWelcome, setColorScheme, student]
   );
 
   const registrationBuilderRef = useRef(buildVoiceRegistration);

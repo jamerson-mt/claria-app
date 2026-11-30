@@ -9,7 +9,10 @@ import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import type { AgentInteractionResponse, UIContext } from '@/features/agent/types';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
-import { useStudentVoice } from '@/features/speech/StudentVoiceContext';
+import {
+  extractCalibrationCommands,
+  useStudentVoice,
+} from '@/features/speech/StudentVoiceContext';
 import type { VoiceActionOutcome } from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { CALIBRATION_LABELS } from '@/features/student/utils';
@@ -25,6 +28,7 @@ export default function StudentSessionScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
+    isVoiceCompanionActive,
     refreshStatus,
     planAndRecordScreenEntry,
     getAgentDialogueMetadata,
@@ -33,6 +37,7 @@ export default function StudentSessionScreen() {
   const {
     registerScreen,
     updateScreenRegistration,
+    enqueueCalibrationMacro,
     scheduleAutoListen,
     cancelListening,
   } = useStudentVoice();
@@ -95,6 +100,7 @@ export default function StudentSessionScreen() {
         available_actions: [
           'SELECT_OPTION',
           'NAVIGATE',
+          'SET_PREFERENCE',
           'REPEAT_AUDIO',
           'REQUEST_HINT',
           'HIGHLIGHT_ELEMENT',
@@ -104,10 +110,42 @@ export default function StudentSessionScreen() {
         extra: {
           student_name: student?.preferred_name ?? '',
           is_calibrated: Boolean(student?.calibrated),
+          active_preferences: student?.preferences ?? [],
           dialogue_memory: getAgentDialogueMetadata(),
         },
       }),
       onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
+        const prefCommands = extractCalibrationCommands(response.frontend_actions);
+        const hasOptionCommands = prefCommands.some((cmd) => cmd.kind === 'option');
+        const navAction = response.frontend_actions.find((a) => a.type === 'NAVIGATE');
+        const navRoute = String(navAction?.params?.route ?? '');
+
+        // Execução autônoma multi-telas: avança para Ajustes, altera a opção visualmente,
+        // aplica no perfil e retorna automaticamente para Estudos (ou rota solicitada)
+        if (hasOptionCommands) {
+          const returnRoute: '/student/session' | '/student/welcome' =
+            navRoute === '/student/welcome' ? '/student/welcome' : '/student/session';
+          enqueueCalibrationMacro({
+            commands: prefCommands,
+            returnRoute,
+            autoApply: true,
+          });
+          setSpotlight('adjust');
+          return {
+            willNavigate: true,
+            afterSpeechAction: () => {
+              setSpotlight(null);
+              router.push('/student/calibration');
+            },
+          };
+        }
+
+        for (const cmd of prefCommands) {
+          if (cmd.kind === 'theme') {
+            setColorScheme(cmd.mode);
+          }
+        }
+
         for (const action of response.frontend_actions) {
           if (action.target_id === 'experiencia' || action.target_id === 'leitura') {
             const target = action.target_id;
@@ -117,18 +155,13 @@ export default function StudentSessionScreen() {
                 setSpotlight((curr) => (curr === target ? null : curr)),
             };
           }
-          if (action.target_id === 'theme-light') {
-            setColorScheme('light');
-          } else if (action.target_id === 'theme-dark') {
-            setColorScheme('dark');
-          } else if (action.type === 'EXIT_ACTIVITY') {
+          if (action.type === 'EXIT_ACTIVITY') {
             setUnlinkSheetOpen(true);
           } else if (action.type === 'REPEAT_AUDIO') {
             replaySessionOverview();
             return { skipDefaultSpeech: true };
           } else if (action.type === 'NAVIGATE') {
-            const route = String(action.params?.route ?? '');
-            if (route === '/student/calibration') {
+            if (navRoute === '/student/calibration') {
               setSpotlight('adjust');
               return {
                 willNavigate: true,
@@ -138,7 +171,7 @@ export default function StudentSessionScreen() {
                 },
               };
             }
-            if (route === '/student/welcome' || route === 'back') {
+            if (navRoute === '/student/welcome' || navRoute === 'back') {
               return {
                 willNavigate: true,
                 afterSpeechAction: () => router.replace('/student/welcome'),
@@ -149,7 +182,7 @@ export default function StudentSessionScreen() {
         return {};
       },
     }),
-    [getAgentDialogueMetadata, replaySessionOverview, setColorScheme, student]
+    [enqueueCalibrationMacro, getAgentDialogueMetadata, replaySessionOverview, setColorScheme, student]
   );
 
   const registrationBuilderRef = useRef(buildVoiceRegistration);
@@ -210,12 +243,18 @@ export default function StudentSessionScreen() {
   const activeLabels =
     student.preferences.length > 0
       ? student.preferences.map((key) => CALIBRATION_LABELS[key] ?? key)
-      : ['Texto ampliado', 'Toque facilitado'];
+      : ['Modo padrão'];
 
   const handleModulePress = (key: ModuleKey, title: string) => {
     void cancelListening();
-    const message = `${title} já está com seu perfil adaptado pronto para a próxima etapa da ClarIA, ${student.preferred_name}.`;
     setSpotlight(key);
+    if (!isVoiceCompanionActive) {
+      setTimeout(() => {
+        setSpotlight((curr) => (curr === key ? null : curr));
+      }, 900);
+      return;
+    }
+    const message = `${title} já está com seu perfil adaptado pronto para a próxima etapa da ClarIA, ${student.preferred_name}.`;
     void speakPtBr(message, {
       studentId: student.id,
       onStart: () => setSpotlight(key),

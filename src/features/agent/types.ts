@@ -18,6 +18,7 @@ export type FrontendActionType =
   | 'SCROLL'
   | 'HIGHLIGHT_ELEMENT'
   | 'TOGGLE_MIC'
+  | 'SET_PREFERENCE'
   | 'EXIT_ACTIVITY';
 
 export interface UIOption {

@@ -155,6 +155,11 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
     newFacts: [],
   };
 
+  // Quando a opção "Ouvir a ClarIA" estiver desativada, não fala automaticamente em nenhuma tela
+  if (!isVoiceCompanionActive) {
+    return silent;
+  }
+
   // Se acabamos de fazer handoff falado para esta mesma tela (< 6.5s), não interrompe a fala em andamento
   if (
     lastUtterance &&
@@ -168,9 +173,7 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
     // 1º acolhimento do dia: boas-vindas nominal completa com destaque em tempo real
     if (!memory.greetedToday) {
       const ctaPhrase = isCalibrated ? 'continuar estudos' : 'começar';
-      const text = isVoiceCompanionActive
-        ? `Olá, ${studentName}! Tudo pronto para começarmos. Toque em ${ctaPhrase} quando quiser.`
-        : `Olá, ${studentName}! Tudo pronto para começarmos.`;
+      const text = `Olá, ${studentName}! Tudo pronto para começarmos. Toque em ${ctaPhrase} quando quiser.`;
 
       return {
         shouldSpeak: true,
@@ -179,14 +182,10 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
         cues: [
           { match: `Olá, ${studentName}`, targetId: 'heading' },
           { match: 'Tudo pronto para começarmos', targetId: 'subtitle' },
-          ...(isVoiceCompanionActive ? [{ match: ctaPhrase, targetId: 'cta' }] : []),
+          { match: ctaPhrase, targetId: 'cta' },
         ],
         newFacts: ['greeted_today', 'intro_welcome'],
       };
-    }
-
-    if (!isVoiceCompanionActive) {
-      return silent;
     }
 
     // Retorno ao início (sem nunca repetir "Olá, Seu José"): alterna frases curtas e contextuais

@@ -42,8 +42,14 @@ function computeVoiceCompanionActive(
   adaptations: UIAdaptations | null
 ): boolean {
   if (!student) return false;
-  if (adaptations?.auto_read_aloud) return true;
-  if (student.preferences.includes('ouvir') || student.preferences.includes('falar')) {
+  // Após calibrado pelo aluno, respeita estritamente se "Ouvir a ClarIA" está ativo
+  if (student.calibrated) {
+    return student.preferences.includes('ouvir');
+  }
+  if (adaptations) {
+    return adaptations.auto_read_aloud;
+  }
+  if (student.preferences.includes('ouvir')) {
     return true;
   }
   return student.difficulties.some((d) => {

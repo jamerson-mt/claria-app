@@ -15,7 +15,10 @@ import type {
   UIContext,
 } from '@/features/agent/types';
 import { playAgentSpeech, speakPtBr, stopSpeaking } from '@/features/speech/speechService';
-import { useStudentVoice } from '@/features/speech/StudentVoiceContext';
+import {
+  extractCalibrationCommands,
+  useStudentVoice,
+} from '@/features/speech/StudentVoiceContext';
 import type { VoiceActionOutcome } from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import {
@@ -31,6 +34,22 @@ import {
   type ColorSchemeMode,
 } from '@/theme/tokens';
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildSelectedSet(prefs?: string[] | null): Set<CalibrationOptionKey> {
+  const initial = new Set<CalibrationOptionKey>();
+  if (prefs) {
+    for (const pref of prefs) {
+      if (pref === 'ouvir' || pref === 'ler-maior' || pref === 'falar') {
+        initial.add(pref);
+      }
+    }
+  }
+  return initial;
+}
+
 export default function StudentCalibrationScreen() {
   const { colors, displayFont, bodyFont, scaleFont, setAdaptive, setColorScheme } =
     useClarIATheme();
@@ -38,7 +57,6 @@ export default function StudentCalibrationScreen() {
   const {
     tabletStatus,
     isVoiceCompanionActive,
-    isVoiceInputPreferred,
     applyStudentUpdate,
     planAndRecordScreenEntry,
     markDialogueFacts,
@@ -47,6 +65,7 @@ export default function StudentCalibrationScreen() {
   const {
     registerScreen,
     updateScreenRegistration,
+    consumeCalibrationMacro,
     scheduleAutoListen,
     cancelListening,
   } = useStudentVoice();
@@ -54,17 +73,10 @@ export default function StudentCalibrationScreen() {
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
 
-  const [selected, setSelected] = useState<Set<CalibrationOptionKey>>(() => {
-    const initial = new Set<CalibrationOptionKey>();
-    if (student?.preferences) {
-      for (const pref of student.preferences) {
-        if (pref === 'ouvir' || pref === 'ler-maior' || pref === 'falar') {
-          initial.add(pref);
-        }
-      }
-    }
-    return initial;
-  });
+  const [selected, setSelected] = useState<Set<CalibrationOptionKey>>(() =>
+    buildSelectedSet(student?.preferences)
+  );
+  const [ouvirTouched, setOuvirTouched] = useState(false);
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const handoffSpeechToSessionRef = useRef(false);
@@ -82,8 +94,44 @@ export default function StudentCalibrationScreen() {
     }
   }, [hasStudent]);
 
+  const applyAdaptivePreview = useCallback(
+    (nextSet: Set<CalibrationOptionKey>) => {
+      setAdaptive({
+        fontScale: nextSet.has('ler-maior') ? 1.22 : 1,
+        useHyperlegible: nextSet.has('ler-maior'),
+        highContrast: nextSet.has('ler-maior'),
+      });
+    },
+    [setAdaptive]
+  );
+
+  const setOptionExplicit = useCallback(
+    (optionKey: CalibrationOptionKey, enabled: boolean) => {
+      if (optionKey === 'ouvir') {
+        setOuvirTouched(true);
+      }
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (enabled) {
+          next.add(optionKey);
+        } else {
+          next.delete(optionKey);
+        }
+        applyAdaptivePreview(next);
+        if (optionKey === 'ouvir' && !enabled) {
+          void stopSpeaking();
+        }
+        return next;
+      });
+    },
+    [applyAdaptivePreview]
+  );
+
   const applyToggleOption = useCallback(
     (optionKey: CalibrationOptionKey, voiceFeedback?: string) => {
+      if (optionKey === 'ouvir') {
+        setOuvirTouched(true);
+      }
       setSelected((prev) => {
         const next = new Set(prev);
         const willSelect = !next.has(optionKey);
@@ -93,13 +141,13 @@ export default function StudentCalibrationScreen() {
           next.delete(optionKey);
         }
 
-        setAdaptive({
-          fontScale: next.has('ler-maior') ? 1.22 : 1,
-          useHyperlegible: next.has('ler-maior'),
-          highContrast: next.has('ler-maior'),
-        });
+        applyAdaptivePreview(next);
 
-        if (voiceFeedback && student) {
+        const canSpeakNow = next.has('ouvir');
+        if (optionKey === 'ouvir' && !willSelect) {
+          void stopSpeaking();
+          setSpotlight(null);
+        } else if (voiceFeedback && student && canSpeakNow) {
           if (willSelect) {
             void speakPtBr(voiceFeedback, {
               studentId: student.id,
@@ -115,11 +163,11 @@ export default function StudentCalibrationScreen() {
         return next;
       });
     },
-    [setAdaptive, student]
+    [applyAdaptivePreview, student]
   );
 
   const replayCalibrationGuide = useCallback(() => {
-    if (!student) return;
+    if (!student || !selected.has('ouvir')) return;
     const text =
       'Aqui nos ajustes você pode escolher Ouvir a ClarIA, Ler maior, ou Falar com a ClarIA. Também pode trocar a aparência da tela entre claro e escuro, e tocar em Aplicar e continuar.';
     void speakPtBr(text, {
@@ -134,96 +182,127 @@ export default function StudentCalibrationScreen() {
       onHighlightChange: setSpotlight,
       onDone: () => setSpotlight(null),
     });
-  }, [student]);
+  }, [selected, student]);
 
-  const handleFinish = useCallback(async () => {
-    if (!student) return;
-    setSubmitting(true);
-    setSpotlight(null);
-    await cancelListening();
-    await stopSpeaking();
+  const saveAndFinish = useCallback(
+    async (
+      explicitPrefs?: CalibrationOptionKey[],
+      destinationRoute: '/student/session' | '/student/welcome' = '/student/session'
+    ) => {
+      if (!student) return;
+      setSubmitting(true);
+      setSpotlight(null);
+      await cancelListening();
+      await stopSpeaking();
 
-    const chosen = Array.from(selected);
-    const finalPrefs = chosen.length > 0 ? chosen : ['ler-maior'];
+      const finalPrefs = explicitPrefs ?? Array.from(selected);
+      const wantsHearing = finalPrefs.includes('ouvir');
+      const wantsSpeakingInput = finalPrefs.includes('falar');
+      const wantsLargeText = finalPrefs.includes('ler-maior');
 
-    const isNonLiterate = student.difficulties.some((d) =>
-      d.toLowerCase().includes('não alfabetiz')
-    );
-    const hasLowVision =
-      finalPrefs.includes('ler-maior') ||
-      student.difficulties.some((d) => d.toLowerCase().includes('baixa visão'));
+      const isNonLiterate = student.difficulties.some((d) =>
+        d.toLowerCase().includes('não alfabetiz')
+      );
 
-    const literacyLevel: LiteracyLevel = isNonLiterate ? 'iniciante' : 'intermediario';
-    const preferredModality: InteractionMode = finalPrefs.includes('falar')
-      ? 'voz_primeiro'
-      : finalPrefs.includes('ouvir')
-        ? 'hibrido'
-        : 'tradicional';
+      const literacyLevel: LiteracyLevel = isNonLiterate ? 'iniciante' : 'intermediario';
+      const preferredModality: InteractionMode = wantsSpeakingInput
+        ? 'voz_primeiro'
+        : wantsHearing
+          ? 'hibrido'
+          : 'tradicional';
 
-    try {
-      const updatedStudent = await accessApi.syncStudentCalibration(student.id, finalPrefs, true);
-
-      let agentResponse = null;
       try {
-        agentResponse = await agentApi.calibrate({
-          student_id: student.id,
-          literacy_level: literacyLevel,
-          preferred_modality: preferredModality,
-          font_scale: hasLowVision ? 1.3 : 1.1,
-          high_contrast: hasLowVision,
-          auto_read_aloud: finalPrefs.includes('ouvir') || finalPrefs.includes('falar'),
-          include_audio: true,
-          inline_audio_base64: false,
-          metadata: {
-            preferred_name: student.preferred_name,
-            difficulties: student.difficulties,
-            calibration_preferences: finalPrefs,
-            dialogue_memory: getAgentDialogueMetadata(),
-          },
-        });
-      } catch {
-        // Módulo operacional escolar segue normalmente mesmo se IA estiver indisponível
-      }
+        const updatedStudent = await accessApi.syncStudentCalibration(
+          student.id,
+          finalPrefs,
+          true
+        );
 
-      applyStudentUpdate(updatedStudent, agentResponse?.ui_adaptations ?? null);
-
-      const spokenWelcome =
-        agentResponse?.speech?.should_speak
-          ? agentResponse.speech.text
-          : finalPrefs.includes('ouvir') || finalPrefs.includes('falar')
-            ? `Preferências aplicadas, ${student.preferred_name}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`
-            : '';
-
-      if (spokenWelcome) {
-        markDialogueFacts('session', ['explained_session_modules'], spokenWelcome);
-        handoffSpeechToSessionRef.current = true;
-        if (agentResponse?.speech?.should_speak) {
-          void playAgentSpeech(agentResponse.speech);
-        } else {
-          void speakPtBr(spokenWelcome, { studentId: student.id });
+        let agentResponse = null;
+        try {
+          agentResponse = await agentApi.calibrate({
+            student_id: student.id,
+            literacy_level: literacyLevel,
+            preferred_modality: preferredModality,
+            font_scale: wantsLargeText ? 1.25 : 1.0,
+            high_contrast: wantsLargeText,
+            auto_read_aloud: wantsHearing,
+            include_audio: wantsHearing,
+            inline_audio_base64: false,
+            metadata: {
+              preferred_name: student.preferred_name,
+              difficulties: student.difficulties,
+              calibration_preferences: finalPrefs,
+              dialogue_memory: getAgentDialogueMetadata(),
+            },
+          });
+        } catch {
+          // Módulo operacional escolar segue normalmente mesmo se IA estiver indisponível
         }
-      }
 
-      router.replace('/student/session');
-    } catch {
-      applyStudentUpdate({ ...student, calibrated: true, preferences: finalPrefs }, null);
-      router.replace('/student/session');
-    } finally {
-      setSubmitting(false);
-    }
-  }, [
-    applyStudentUpdate,
-    cancelListening,
-    getAgentDialogueMetadata,
-    markDialogueFacts,
-    selected,
-    student,
-  ]);
+        applyStudentUpdate(updatedStudent, agentResponse?.ui_adaptations ?? null);
+
+        // Só reproduz confirmação falada se "Ouvir a ClarIA" estiver ATIVO
+        if (wantsHearing) {
+          const spokenWelcome = agentResponse?.speech?.should_speak
+            ? agentResponse.speech.text
+            : destinationRoute === '/student/welcome'
+              ? `Ajustes aplicados, ${student.preferred_name}. Voltando ao início.`
+              : `Preferências aplicadas, ${student.preferred_name}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`;
+
+          if (spokenWelcome) {
+            markDialogueFacts(
+              destinationRoute === '/student/welcome' ? 'welcome' : 'session',
+              ['explained_session_modules'],
+              spokenWelcome
+            );
+            handoffSpeechToSessionRef.current = true;
+            if (agentResponse?.speech?.should_speak) {
+              void playAgentSpeech(agentResponse.speech);
+            } else {
+              void speakPtBr(spokenWelcome, { studentId: student.id });
+            }
+          }
+        } else {
+          await stopSpeaking();
+        }
+
+        router.replace(destinationRoute);
+      } catch {
+        applyStudentUpdate({ ...student, calibrated: true, preferences: finalPrefs }, null);
+        router.replace(destinationRoute);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      applyStudentUpdate,
+      cancelListening,
+      getAgentDialogueMetadata,
+      markDialogueFacts,
+      selected,
+      student,
+    ]
+  );
+
+  const saveAndFinishRef = useRef(saveAndFinish);
+  useEffect(() => {
+    saveAndFinishRef.current = saveAndFinish;
+  }, [saveAndFinish]);
+
+  const studentPrefsRef = useRef(student?.preferences ?? []);
+  useEffect(() => {
+    studentPrefsRef.current = student?.preferences ?? [];
+  }, [student?.preferences]);
+
+  const canHearInCalibration =
+    student?.calibrated || ouvirTouched ? selected.has('ouvir') : isVoiceCompanionActive;
 
   const buildVoiceRegistration = useCallback(
     () => ({
       screenKey: 'calibration',
-      autoListenOverride: isVoiceInputPreferred || selected.has('falar'),
+      autoListenOverride: selected.has('falar'),
+      voiceReplyOverride: canHearInCalibration,
       getUiContext: (): UIContext => ({
         current_screen: 'student_calibration',
         available_options: [
@@ -237,6 +316,7 @@ export default function StudentCalibrationScreen() {
         available_actions: [
           'SELECT_OPTION',
           'NAVIGATE',
+          'SET_PREFERENCE',
           'REPEAT_AUDIO',
           'REQUEST_HINT',
           'HIGHLIGHT_ELEMENT',
@@ -245,11 +325,66 @@ export default function StudentCalibrationScreen() {
         extra: {
           student_name: student?.preferred_name ?? '',
           is_calibrated: Boolean(student?.calibrated),
+          active_preferences: Array.from(selected),
           selected_preferences: Array.from(selected),
           dialogue_memory: getAgentDialogueMetadata(),
         },
       }),
       onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
+        const prefCommands = extractCalibrationCommands(response.frontend_actions);
+        const navAction = response.frontend_actions.find((a) => a.type === 'NAVIGATE');
+        const navRoute = String(navAction?.params?.route ?? '');
+        const hasFinish = response.frontend_actions.some(
+          (a) => a.target_id === 'finish'
+        );
+
+        if (prefCommands.length > 0) {
+          const nextWorking = new Set(selected);
+          let lastTarget: string | null = null;
+
+          for (const cmd of prefCommands) {
+            if (cmd.kind === 'option') {
+              if (cmd.enabled) {
+                nextWorking.add(cmd.key);
+              } else {
+                nextWorking.delete(cmd.key);
+              }
+              setOptionExplicit(cmd.key, cmd.enabled);
+              lastTarget = cmd.key;
+            } else {
+              setColorScheme(cmd.mode);
+              lastTarget = 'theme';
+            }
+          }
+
+          if (lastTarget) {
+            setSpotlight(lastTarget);
+          }
+
+          // Se também pediu para aplicar/continuar/voltar, salva automaticamente com as novas opções
+          if (
+            hasFinish ||
+            navRoute === '/student/session' ||
+            navRoute === '/student/welcome' ||
+            navRoute === 'back'
+          ) {
+            const dest: '/student/session' | '/student/welcome' =
+              navRoute === '/student/welcome' ? '/student/welcome' : '/student/session';
+            return {
+              willNavigate: true,
+              afterSpeechAction: () => {
+                setSpotlight('finish');
+                void saveAndFinishRef.current(Array.from(nextWorking), dest);
+              },
+            };
+          }
+
+          return {
+            afterSpeechAction: () =>
+              setSpotlight((curr) => (curr === lastTarget ? null : curr)),
+          };
+        }
+
         for (const action of response.frontend_actions) {
           if (
             action.target_id === 'ouvir' ||
@@ -264,36 +399,31 @@ export default function StudentCalibrationScreen() {
                 setSpotlight((curr) => (curr === target ? null : curr)),
             };
           }
-          if (action.target_id === 'theme-light') {
-            setColorScheme('light');
-            setSpotlight('theme');
-            return {
-              afterSpeechAction: () =>
-                setSpotlight((curr) => (curr === 'theme' ? null : curr)),
-            };
-          }
-          if (action.target_id === 'theme-dark') {
-            setColorScheme('dark');
-            setSpotlight('theme');
-            return {
-              afterSpeechAction: () =>
-                setSpotlight((curr) => (curr === 'theme' ? null : curr)),
-            };
-          }
           if (action.target_id === 'finish') {
             setSpotlight('finish');
-            void handleFinish();
+            void saveAndFinishRef.current();
             return { skipDefaultSpeech: true, willNavigate: true };
           }
           if (action.type === 'REPEAT_AUDIO') {
             replayCalibrationGuide();
             return { skipDefaultSpeech: true };
           }
-          if (action.type === 'NAVIGATE' && action.params?.route === 'back') {
-            return {
-              willNavigate: true,
-              afterSpeechAction: () => router.back(),
-            };
+          if (action.type === 'NAVIGATE') {
+            if (navRoute === 'back' || navRoute === '/student/welcome') {
+              return {
+                willNavigate: true,
+                afterSpeechAction: () =>
+                  navRoute === 'back'
+                    ? router.back()
+                    : router.replace('/student/welcome'),
+              };
+            }
+            if (navRoute === '/student/session') {
+              return {
+                willNavigate: true,
+                afterSpeechAction: () => void saveAndFinishRef.current(),
+              };
+            }
           }
         }
         return {};
@@ -301,12 +431,12 @@ export default function StudentCalibrationScreen() {
     }),
     [
       applyToggleOption,
+      canHearInCalibration,
       getAgentDialogueMetadata,
-      handleFinish,
-      isVoiceInputPreferred,
       replayCalibrationGuide,
       selected,
       setColorScheme,
+      setOptionExplicit,
       student,
     ]
   );
@@ -324,6 +454,66 @@ export default function StudentCalibrationScreen() {
       let active = true;
       const unregister = registerScreen(registrationBuilderRef.current());
 
+      // 1. Verifica se há uma automação multi-telas pendente (ex.: pediu para desativar "ouvir" de outra tela)
+      const pendingMacro = consumeCalibrationMacro();
+      if (pendingMacro && pendingMacro.commands.length > 0) {
+        void (async () => {
+          const working = buildSelectedSet(studentPrefsRef.current);
+          setSelected(new Set(working));
+          await sleep(360);
+          if (!active) return;
+
+          for (const cmd of pendingMacro.commands) {
+            if (!active) return;
+            if (cmd.kind === 'option') {
+              setSpotlight(cmd.key);
+              await sleep(320);
+              if (!active) return;
+              if (cmd.enabled) {
+                working.add(cmd.key);
+              } else {
+                working.delete(cmd.key);
+              }
+              setSelected(new Set(working));
+              applyAdaptivePreview(working);
+              if (cmd.key === 'ouvir' && !cmd.enabled) {
+                await stopSpeaking();
+              }
+              await sleep(540);
+            } else {
+              setSpotlight('theme');
+              await sleep(280);
+              if (!active) return;
+              setColorScheme(cmd.mode);
+              await sleep(480);
+            }
+          }
+
+          if (!active) return;
+          if (pendingMacro.autoApply) {
+            setSpotlight('finish');
+            await sleep(420);
+            if (!active) return;
+            await saveAndFinishRef.current(
+              Array.from(working),
+              pendingMacro.returnRoute
+            );
+          } else {
+            setSpotlight(null);
+          }
+        })();
+
+        return () => {
+          active = false;
+          setSpotlight(null);
+          unregister();
+          if (!handoffSpeechToSessionRef.current) {
+            void stopSpeaking();
+          }
+        };
+      }
+
+      // 2. Entrada manual comum em Ajustes
       void planEntryRef.current('calibration').then((plan) => {
         if (!active) return;
         if (!plan.shouldSpeak) {
@@ -353,7 +543,14 @@ export default function StudentCalibrationScreen() {
           void stopSpeaking();
         }
       };
-    }, [registerScreen, scheduleAutoListen, studentId])
+    }, [
+      applyAdaptivePreview,
+      consumeCalibrationMacro,
+      registerScreen,
+      scheduleAutoListen,
+      setColorScheme,
+      studentId,
+    ])
   );
 
   if (!student) {
@@ -361,7 +558,7 @@ export default function StudentCalibrationScreen() {
   }
 
   const handleThemeChange = (mode: ColorSchemeMode) => {
-    if (isVoiceCompanionActive || selected.has('ouvir')) {
+    if (selected.has('ouvir')) {
       void speakPtBr(mode === 'light' ? 'Tema claro ativado.' : 'Tema escuro ativado.', {
         studentId: student.id,
         onStart: () => setSpotlight('theme'),
@@ -492,11 +689,10 @@ export default function StudentCalibrationScreen() {
           <ThemeToggle size="student" onChange={handleThemeChange} />
         </View>
 
-        {/* Respiro inferior de 96px para que o botão Aplicar nunca fique sob o fone flutuante */}
         <View style={styles.footer}>
           <Button
             label="Aplicar e continuar"
-            onPress={() => void handleFinish()}
+            onPress={() => void saveAndFinish()}
             loading={submitting}
             variant="primary"
             size="studentPrimary"

@@ -43,6 +43,8 @@ export interface UseVoiceInteractionOptions {
   onResponse: (response: AgentInteractionResponse) => VoiceActionOutcome | void;
   /** Quando ativo ("Falar com a ClarIA"), reabre o microfone após a ClarIA responder e entra em repouso se houver silêncio. */
   autoListenEnabled?: boolean;
+  /** Quando false ("Ouvir a ClarIA" desativado), executa ações em silêncio sem tocar TTS nem gerar áudio na ElevenLabs. */
+  allowVoiceReply?: boolean;
   /** Chamado opcionalmente ao gravar no cache de diálogo o que foi respondido. */
   onSpokenReply?: (text: string) => void;
 }
@@ -128,6 +130,7 @@ export function useVoiceInteraction({
   getUiContext,
   onResponse,
   autoListenEnabled = false,
+  allowVoiceReply = true,
   onSpokenReply,
 }: UseVoiceInteractionOptions): UseVoiceInteractionResult {
   const latestRecordedUrlRef = useRef<string | null>(null);
@@ -176,13 +179,15 @@ export function useVoiceInteraction({
   const onResponseRef = useRef(onResponse);
   const onSpokenReplyRef = useRef(onSpokenReply);
   const autoListenEnabledRef = useRef(autoListenEnabled);
+  const allowVoiceReplyRef = useRef(allowVoiceReply);
 
   useEffect(() => {
     getUiContextRef.current = getUiContext;
     onResponseRef.current = onResponse;
     onSpokenReplyRef.current = onSpokenReply;
     autoListenEnabledRef.current = autoListenEnabled;
-  }, [autoListenEnabled, getUiContext, onResponse, onSpokenReply]);
+    allowVoiceReplyRef.current = allowVoiceReply;
+  }, [allowVoiceReply, autoListenEnabled, getUiContext, onResponse, onSpokenReply]);
 
   const setPhaseSafe = useCallback((next: VoiceInteractionPhase) => {
     phaseRef.current = next;
@@ -332,7 +337,7 @@ export function useVoiceInteraction({
           session_id: sessionIdRef.current,
           ui_context: getUiContextRef.current(),
           language: 'pt',
-          include_audio: true,
+          include_audio: allowVoiceReplyRef.current,
           inline_audio_base64: false,
         },
       });
@@ -369,6 +374,19 @@ export function useVoiceInteraction({
           act.params?.after_speech === true
       );
 
+      // Se a própria ação acabou de desativar "ouvir", respeita o silêncio imediatamente
+      const disablesHearingNow = response.frontend_actions.some(
+        (act) =>
+          act.type === 'SET_PREFERENCE' &&
+          act.target_id === 'ouvir' &&
+          act.params?.enabled === false
+      );
+      const shouldSpeakReply =
+        allowVoiceReplyRef.current &&
+        !disablesHearingNow &&
+        !outcome.skipDefaultSpeech &&
+        Boolean(response.speech?.should_speak);
+
       const wantsAutoListen =
         !outcome.willNavigate &&
         consecutiveEmptyCountRef.current < 2 &&
@@ -396,7 +414,7 @@ export function useVoiceInteraction({
         }
       };
 
-      if (!outcome.skipDefaultSpeech && response.speech?.should_speak) {
+      if (shouldSpeakReply && response.speech) {
         setPhaseSafe('speaking');
         onSpokenReplyRef.current?.(response.speech.text);
         await playAgentSpeech(response.speech, {
@@ -404,7 +422,16 @@ export function useVoiceInteraction({
         });
         finishAfterReply();
       } else {
-        finishAfterReply();
+        // Modo silencioso: exibe confirmação textual breve e executa a ação sem áudio
+        if (!allowVoiceReplyRef.current && response.assistant_message?.trim()) {
+          setTranscriptWasCorrected(false);
+          setStatusText(response.assistant_message.trim());
+        }
+        if (outcome.afterSpeechAction) {
+          setTimeout(finishAfterReply, 320);
+        } else {
+          finishAfterReply();
+        }
       }
     } catch (err) {
       if (!mountedRef.current || token !== interactionTokenRef.current) {
