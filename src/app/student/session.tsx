@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ArrowLeft, BookOpen, LogOut, Sparkles, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -22,20 +22,22 @@ export default function StudentSessionScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
-    isVoiceCompanionActive,
     refreshStatus,
-    hasNarratedScreen,
-    markScreenNarrated,
+    planAndRecordScreenEntry,
     unlinkSelf,
   } = useStudentSession();
 
-  const [activeModule, setActiveModule] = useState<ModuleKey | null>(null);
+  const [spotlight, setSpotlight] = useState<string | null>(null);
   const [unlinkSheetOpen, setUnlinkSheetOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
 
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
-  const studentName = student?.preferred_name ?? null;
+
+  const planEntryRef = useRef(planAndRecordScreenEntry);
+  useEffect(() => {
+    planEntryRef.current = planAndRecordScreenEntry;
+  }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
@@ -44,16 +46,29 @@ export default function StudentSessionScreen() {
     }
   }, [studentId, tabletStatus]);
 
+  // Orientação contextual única (diferencia 1ª entrada de retorno aos estudos) + destaque em tempo real
   useEffect(() => {
-    if (!studentId || !studentName || !isVoiceCompanionActive) return;
-    if (hasNarratedScreen('session')) return;
+    if (!studentId) return;
+    let active = true;
 
-    markScreenNarrated('session');
-    void speakPtBr(
-      `Sessão pronta, ${studentName}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`,
-      { studentId }
-    );
-  }, [hasNarratedScreen, isVoiceCompanionActive, markScreenNarrated, studentId, studentName]);
+    void planEntryRef.current('session').then((plan) => {
+      if (!active || !plan.shouldSpeak) return;
+      void speakPtBr(plan.text, {
+        studentId,
+        cues: plan.cues,
+        onHighlightChange: (target) => {
+          if (active) setSpotlight(target);
+        },
+        onDone: () => {
+          if (active) setSpotlight(null);
+        },
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [studentId]);
 
   useEffect(() => {
     const intervalId = setInterval(() => {
@@ -81,11 +96,11 @@ export default function StudentSessionScreen() {
 
   const handleModulePress = (key: ModuleKey, title: string) => {
     const message = `${title} já está com seu perfil adaptado pronto para a próxima etapa da ClarIA, ${student.preferred_name}.`;
-    setActiveModule(key);
+    setSpotlight(key);
     void speakPtBr(message, {
       studentId: student.id,
-      onStart: () => setActiveModule(key),
-      onDone: () => setActiveModule((curr) => (curr === key ? null : curr)),
+      onStart: () => setSpotlight(key),
+      onDone: () => setSpotlight((curr) => (curr === key ? null : curr)),
     });
   };
 
@@ -126,25 +141,45 @@ export default function StudentSessionScreen() {
             }}
             accessibilityRole="button"
             accessibilityLabel="Ajustar preferências de acessibilidade e tema"
-            style={({ pressed }) => [styles.adjustBtn, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.adjustBtn,
+              spotlight === 'adjust' && styles.adjustBtnSpotlight,
+              pressed && styles.pressed,
+            ]}
           >
-            <Text style={[styles.adjustText, { fontFamily: bodyFont('semibold') }]}>Ajustes</Text>
+            <Text
+              style={[
+                styles.adjustText,
+                spotlight === 'adjust' && styles.adjustTextSpotlight,
+                { fontFamily: bodyFont('semibold') },
+              ]}
+            >
+              Ajustes
+            </Text>
           </Pressable>
         </View>
 
         <View style={styles.hero}>
-          <Text
+          <View
             style={[
-              styles.heading,
-              {
-                fontFamily: displayFont('bold'),
-                fontSize: scaleFont(34),
-                lineHeight: scaleFont(42),
-              },
+              styles.headingWrap,
+              spotlight === 'heading' && styles.headingWrapSpotlight,
             ]}
           >
-            Sessão pronta, {student.preferred_name}.
-          </Text>
+            <Text
+              style={[
+                styles.heading,
+                spotlight === 'heading' && styles.headingSpotlight,
+                {
+                  fontFamily: displayFont('bold'),
+                  fontSize: scaleFont(34),
+                  lineHeight: scaleFont(42),
+                },
+              ]}
+            >
+              Sessão pronta, {student.preferred_name}.
+            </Text>
+          </View>
 
           <View style={styles.pillsRow}>
             {activeLabels.map((label) => (
@@ -157,12 +192,12 @@ export default function StudentSessionScreen() {
           <Pressable
             onPress={() => handleModulePress('experiencia', 'Experiência ClarIA')}
             accessibilityRole="button"
-            accessibilityState={{ selected: activeModule === 'experiencia' }}
+            accessibilityState={{ selected: spotlight === 'experiencia' }}
             accessibilityLabel="Experiência ClarIA: letras, palavras e apoio por voz"
             style={({ pressed }) => [
               styles.moduleCard,
               styles.moduleCardPrimary,
-              activeModule === 'experiencia' && styles.moduleCardSpeaking,
+              spotlight === 'experiencia' && styles.moduleCardSpeaking,
               pressed && styles.pressed,
             ]}
           >
@@ -190,13 +225,13 @@ export default function StudentSessionScreen() {
             <View
               style={[
                 styles.speakIndicator,
-                activeModule === 'experiencia' && styles.speakIndicatorActive,
+                spotlight === 'experiencia' && styles.speakIndicatorActive,
               ]}
             >
               <Volume2
                 size={18}
                 color={
-                  activeModule === 'experiencia' ? colors.accentInk : colors.textSecondaryCard
+                  spotlight === 'experiencia' ? colors.accentInk : colors.textSecondaryCard
                 }
               />
             </View>
@@ -205,11 +240,11 @@ export default function StudentSessionScreen() {
           <Pressable
             onPress={() => handleModulePress('leitura', 'Leitura e Compreensão')}
             accessibilityRole="button"
-            accessibilityState={{ selected: activeModule === 'leitura' }}
+            accessibilityState={{ selected: spotlight === 'leitura' }}
             accessibilityLabel="Leitura e Compreensão: textos do cotidiano com áudio guiado"
             style={({ pressed }) => [
               styles.moduleCard,
-              activeModule === 'leitura' && styles.moduleCardSpeaking,
+              spotlight === 'leitura' && styles.moduleCardSpeaking,
               pressed && styles.pressed,
             ]}
           >
@@ -237,12 +272,12 @@ export default function StudentSessionScreen() {
             <View
               style={[
                 styles.speakIndicator,
-                activeModule === 'leitura' && styles.speakIndicatorActive,
+                spotlight === 'leitura' && styles.speakIndicatorActive,
               ]}
             >
               <Volume2
                 size={18}
-                color={activeModule === 'leitura' ? colors.accentInk : colors.textSecondaryCard}
+                color={spotlight === 'leitura' ? colors.accentInk : colors.textSecondaryCard}
               />
             </View>
           </Pressable>
@@ -322,24 +357,46 @@ const createStyles = (c: ColorPalette) =>
       paddingHorizontal: spacing.md,
       borderRadius: radii.pill,
       backgroundColor: c.bgSurface,
-      borderWidth: 1,
+      borderWidth: 1.5,
       borderColor: c.borderMedium,
       alignItems: 'center',
       justifyContent: 'center',
     },
+    adjustBtnSpotlight: {
+      backgroundColor: c.accentCyan,
+      borderColor: c.textPrimary,
+      transform: [{ scale: 1.04 }],
+    },
     adjustText: {
       color: c.textPrimary,
       fontSize: 14,
+    },
+    adjustTextSpotlight: {
+      color: c.accentInk,
     },
     hero: {
       alignItems: 'center',
       gap: spacing.md,
       paddingTop: spacing.xs,
     },
+    headingWrap: {
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      borderRadius: radii.lg,
+      borderWidth: 1.5,
+      borderColor: 'transparent',
+    },
+    headingWrapSpotlight: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
+    },
     heading: {
       color: c.textPrimary,
       textAlign: 'center',
       letterSpacing: -0.6,
+    },
+    headingSpotlight: {
+      color: c.accentCyan,
     },
     pillsRow: {
       flexDirection: 'row',
@@ -367,7 +424,8 @@ const createStyles = (c: ColorPalette) =>
     moduleCardSpeaking: {
       backgroundColor: c.accentCyanSoft,
       borderColor: c.accentCyan,
-      borderWidth: 2,
+      borderWidth: 2.5,
+      transform: [{ scale: 1.015 }],
     },
     moduleIcon: {
       width: 56,

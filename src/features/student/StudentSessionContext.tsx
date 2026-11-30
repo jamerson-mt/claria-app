@@ -14,6 +14,17 @@ import type {
   TabletStatusResponse,
 } from '@/features/access/types';
 import type { UIAdaptations } from '@/features/agent/types';
+import {
+  createEmptyDialogueMemory,
+  loadDialogueMemory,
+  planScreenGuidance,
+  recordScreenVisit,
+  saveDialogueMemory,
+  serializeDialogueMemoryForAgent,
+  type ScreenGuidancePlan,
+  type StudentDialogueMemory,
+  type StudentScreenKey,
+} from '@/features/speech/dialogueMemory';
 import { stopSpeaking } from '@/features/speech/speechService';
 import { storage } from '@/services/storage';
 import { useClarIATheme } from '@/theme/ThemeContext';
@@ -58,8 +69,9 @@ interface StudentSessionContextValue {
   selectClassroom: (classroomId: string) => Promise<void>;
   refreshStatus: () => Promise<TabletStatusResponse | null>;
   applyStudentUpdate: (student: StudentResponse, adaptations?: UIAdaptations | null) => void;
-  hasNarratedScreen: (screenKey: string) => boolean;
-  markScreenNarrated: (screenKey: string) => void;
+  planAndRecordScreenEntry: (screen: StudentScreenKey) => Promise<ScreenGuidancePlan>;
+  markDialogueFacts: (screen: StudentScreenKey, facts: string[], spokenText?: string) => void;
+  getAgentDialogueMetadata: () => Record<string, unknown>;
   unlinkSelf: () => Promise<void>;
   clearTabletSession: () => void;
 }
@@ -78,24 +90,39 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Memória de telas já orientadas por voz na sessão atual (evita repetir boas-vindas ao voltar)
-  const narratedScreensRef = useRef<Set<string>>(new Set());
-  const activeStudentIdRef = useRef<string | null>(null);
+  // Memória de diálogo persistida por estudante/dia (cache do que já foi falado)
+  const dialogueMemoryRef = useRef<StudentDialogueMemory | null>(null);
+  const dialogueLoadPromiseRef = useRef<Promise<StudentDialogueMemory> | null>(null);
 
-  const resetNarrationMemoryIfNeeded = useCallback((nextStudentId: string | null) => {
-    if (activeStudentIdRef.current !== nextStudentId) {
-      activeStudentIdRef.current = nextStudentId;
-      narratedScreensRef.current.clear();
+  const ensureDialogueMemory = useCallback(async (studentId: string) => {
+    if (dialogueMemoryRef.current?.studentId === studentId) {
+      return dialogueMemoryRef.current;
     }
+    if (!dialogueLoadPromiseRef.current) {
+      dialogueLoadPromiseRef.current = loadDialogueMemory(studentId).then((loaded) => {
+        dialogueMemoryRef.current = loaded;
+        dialogueLoadPromiseRef.current = null;
+        return loaded;
+      });
+    }
+    return dialogueLoadPromiseRef.current;
   }, []);
 
-  const hasNarratedScreen = useCallback((screenKey: string): boolean => {
-    return narratedScreensRef.current.has(screenKey);
-  }, []);
-
-  const markScreenNarrated = useCallback((screenKey: string): void => {
-    narratedScreensRef.current.add(screenKey);
-  }, []);
+  const syncDialogueStudent = useCallback(
+    (studentId: string | null) => {
+      if (!studentId) {
+        dialogueMemoryRef.current = null;
+        dialogueLoadPromiseRef.current = null;
+        return;
+      }
+      if (dialogueMemoryRef.current?.studentId !== studentId) {
+        dialogueMemoryRef.current = null;
+        dialogueLoadPromiseRef.current = null;
+        void ensureDialogueMemory(studentId);
+      }
+    },
+    [ensureDialogueMemory]
+  );
 
   const syncAdaptiveTheme = useCallback(
     (student: StudentResponse | null, agentAdaptations?: UIAdaptations | null) => {
@@ -161,7 +188,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         setSelectedClassroomId(validClassroom.id);
 
         const status = await accessApi.registerTablet(resolvedDeviceId, validClassroom.id);
-        resetNarrationMemoryIfNeeded(status.student?.id ?? null);
+        syncDialogueStudent(status.student?.id ?? null);
         setTabletStatus(status);
         syncAdaptiveTheme(status.student, null);
       } catch (err) {
@@ -174,7 +201,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         setIsLoading(false);
       }
     },
-    [ensureDeviceId, resetNarrationMemoryIfNeeded, syncAdaptiveTheme]
+    [ensureDeviceId, syncAdaptiveTheme, syncDialogueStudent]
   );
 
   const selectClassroom = useCallback(
@@ -186,7 +213,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         await storage.setItem(CLASSROOM_ID_KEY, classroomId);
         setSelectedClassroomId(classroomId);
         const status = await accessApi.registerTablet(resolvedDeviceId, classroomId);
-        resetNarrationMemoryIfNeeded(status.student?.id ?? null);
+        syncDialogueStudent(status.student?.id ?? null);
         setTabletStatus(status);
         setAdaptations(null);
         syncAdaptiveTheme(status.student, null);
@@ -198,7 +225,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         setIsLoading(false);
       }
     },
-    [ensureDeviceId, resetNarrationMemoryIfNeeded, syncAdaptiveTheme]
+    [ensureDeviceId, syncAdaptiveTheme, syncDialogueStudent]
   );
 
   const currentPairingId = tabletStatus?.pairing_id ?? null;
@@ -207,7 +234,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
     if (!currentPairingId) return null;
     try {
       const fresh = await accessApi.getTabletStatus(currentPairingId);
-      resetNarrationMemoryIfNeeded(fresh.student?.id ?? null);
+      syncDialogueStudent(fresh.student?.id ?? null);
       setTabletStatus(fresh);
       setError(null);
       if (fresh.status !== 'paired') {
@@ -223,33 +250,85 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       setError(message);
       return null;
     }
-  }, [
-    adaptations,
-    currentPairingId,
-    resetAdaptive,
-    resetNarrationMemoryIfNeeded,
-    syncAdaptiveTheme,
-  ]);
+  }, [adaptations, currentPairingId, resetAdaptive, syncAdaptiveTheme, syncDialogueStudent]);
 
   const applyStudentUpdate = useCallback(
     (student: StudentResponse, nextAdaptations?: UIAdaptations | null) => {
-      resetNarrationMemoryIfNeeded(student.id);
+      syncDialogueStudent(student.id);
       setTabletStatus((prev) => (prev ? { ...prev, student } : prev));
       if (nextAdaptations !== undefined) {
         setAdaptations(nextAdaptations);
       }
       syncAdaptiveTheme(student, nextAdaptations ?? adaptations);
     },
-    [adaptations, resetNarrationMemoryIfNeeded, syncAdaptiveTheme]
+    [adaptations, syncAdaptiveTheme, syncDialogueStudent]
   );
 
+  const isVoiceCompanionActive = useMemo(
+    () => computeVoiceCompanionActive(tabletStatus?.student ?? null, adaptations),
+    [adaptations, tabletStatus?.student]
+  );
+
+  const currentStudent = tabletStatus?.student ?? null;
+
+  const planAndRecordScreenEntry = useCallback(
+    async (screen: StudentScreenKey): Promise<ScreenGuidancePlan> => {
+      if (!currentStudent) {
+        return { shouldSpeak: false, intent: 'silent', text: '', cues: [], newFacts: [] };
+      }
+      const memory = await ensureDialogueMemory(currentStudent.id);
+      const plan = planScreenGuidance({
+        memory,
+        screen,
+        studentName: currentStudent.preferred_name,
+        isCalibrated: currentStudent.calibrated,
+        isVoiceCompanionActive,
+      });
+
+      const updated = recordScreenVisit(
+        memory,
+        screen,
+        plan.shouldSpeak
+          ? { intent: plan.intent, text: plan.text, newFacts: plan.newFacts }
+          : undefined
+      );
+      dialogueMemoryRef.current = updated;
+      void saveDialogueMemory(updated);
+      return plan;
+    },
+    [currentStudent, ensureDialogueMemory, isVoiceCompanionActive]
+  );
+
+  const markDialogueFacts = useCallback(
+    (screen: StudentScreenKey, facts: string[], spokenText?: string) => {
+      if (!currentStudent) return;
+      const base =
+        dialogueMemoryRef.current?.studentId === currentStudent.id
+          ? dialogueMemoryRef.current
+          : createEmptyDialogueMemory(currentStudent.id);
+
+      const updated = recordScreenVisit(base, screen, {
+        intent: facts[0] ?? 'handoff',
+        text: spokenText ?? '',
+        newFacts: facts,
+      });
+      dialogueMemoryRef.current = updated;
+      void saveDialogueMemory(updated);
+    },
+    [currentStudent]
+  );
+
+  const getAgentDialogueMetadata = useCallback(() => {
+    return serializeDialogueMemoryForAgent(dialogueMemoryRef.current);
+  }, []);
+
   const clearTabletSession = useCallback(() => {
-    resetNarrationMemoryIfNeeded(null);
+    syncDialogueStudent(null);
     setTabletStatus(null);
     setAdaptations(null);
     setError(null);
     resetAdaptive();
-  }, [resetAdaptive, resetNarrationMemoryIfNeeded]);
+  }, [resetAdaptive, syncDialogueStudent]);
 
   const unlinkSelf = useCallback(async () => {
     await stopSpeaking();
@@ -269,11 +348,6 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
     }
   }, [adaptations, syncAdaptiveTheme, tabletStatus?.student]);
 
-  const isVoiceCompanionActive = useMemo(
-    () => computeVoiceCompanionActive(tabletStatus?.student ?? null, adaptations),
-    [adaptations, tabletStatus?.student]
-  );
-
   const value = useMemo<StudentSessionContextValue>(
     () => ({
       deviceId,
@@ -288,8 +362,9 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       selectClassroom,
       refreshStatus,
       applyStudentUpdate,
-      hasNarratedScreen,
-      markScreenNarrated,
+      planAndRecordScreenEntry,
+      markDialogueFacts,
+      getAgentDialogueMetadata,
       unlinkSelf,
       clearTabletSession,
     }),
@@ -300,11 +375,12 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       clearTabletSession,
       deviceId,
       error,
-      hasNarratedScreen,
+      getAgentDialogueMetadata,
       initializeTablet,
       isLoading,
       isVoiceCompanionActive,
-      markScreenNarrated,
+      markDialogueFacts,
+      planAndRecordScreenEntry,
       refreshStatus,
       selectClassroom,
       selectedClassroomId,

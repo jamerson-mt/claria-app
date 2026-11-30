@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ArrowRight, LogOut, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
@@ -18,21 +18,23 @@ export default function StudentWelcomeScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
-    isVoiceCompanionActive,
     refreshStatus,
-    hasNarratedScreen,
-    markScreenNarrated,
+    planAndRecordScreenEntry,
     unlinkSelf,
   } = useStudentSession();
 
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [spotlight, setSpotlight] = useState<string | null>(null);
   const [unlinkSheetOpen, setUnlinkSheetOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
 
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
-  const studentName = student?.preferred_name ?? null;
-  const isCalibrated = Boolean(student?.calibrated);
+
+  const planEntryRef = useRef(planAndRecordScreenEntry);
+  useEffect(() => {
+    planEntryRef.current = planAndRecordScreenEntry;
+  }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
@@ -41,31 +43,35 @@ export default function StudentWelcomeScreen() {
     }
   }, [studentId, tabletStatus]);
 
+  // Planeja orientação contextual única ao entrar nesta tela (sem repetir "Olá" ao voltar)
   useEffect(() => {
-    if (!studentId || !studentName) return;
-    if (hasNarratedScreen('welcome')) return;
+    if (!studentId) return;
+    let active = true;
 
-    markScreenNarrated('welcome');
-    const actionHint = isVoiceCompanionActive
-      ? isCalibrated
-        ? ' Toque em continuar estudos quando quiser.'
-        : ' Toque em começar para deixarmos tudo do seu jeito.'
-      : '';
-    const greeting = `Olá, ${studentName}! Tudo pronto para começarmos.${actionHint}`;
-
-    void speakPtBr(greeting, {
-      studentId,
-      onStart: () => setIsSpeaking(true),
-      onDone: () => setIsSpeaking(false),
+    void planEntryRef.current('welcome').then((plan) => {
+      if (!active || !plan.shouldSpeak) return;
+      void speakPtBr(plan.text, {
+        studentId,
+        cues: plan.cues,
+        onStart: () => {
+          if (active) setIsSpeaking(true);
+        },
+        onHighlightChange: (target) => {
+          if (active) setSpotlight(target);
+        },
+        onDone: () => {
+          if (active) {
+            setIsSpeaking(false);
+            setSpotlight(null);
+          }
+        },
+      });
     });
-  }, [
-    hasNarratedScreen,
-    isCalibrated,
-    isVoiceCompanionActive,
-    markScreenNarrated,
-    studentId,
-    studentName,
-  ]);
+
+    return () => {
+      active = false;
+    };
+  }, [studentId]);
 
   useEffect(() => {
     return () => {
@@ -85,11 +91,21 @@ export default function StudentWelcomeScreen() {
   }
 
   const handleReplay = () => {
-    const greeting = `Olá, ${student.preferred_name}! Tudo pronto para começarmos.`;
+    const ctaPhrase = student.calibrated ? 'continuar estudos' : 'começar';
+    const greeting = `Olá, ${student.preferred_name}! Tudo pronto para começarmos. Toque em ${ctaPhrase} quando quiser.`;
     void speakPtBr(greeting, {
       studentId: student.id,
+      cues: [
+        { match: `Olá, ${student.preferred_name}`, targetId: 'heading' },
+        { match: 'Tudo pronto para começarmos', targetId: 'subtitle' },
+        { match: ctaPhrase, targetId: 'cta' },
+      ],
       onStart: () => setIsSpeaking(true),
-      onDone: () => setIsSpeaking(false),
+      onHighlightChange: setSpotlight,
+      onDone: () => {
+        setIsSpeaking(false);
+        setSpotlight(null);
+      },
     });
   };
 
@@ -137,31 +153,47 @@ export default function StudentWelcomeScreen() {
         </View>
 
         <View style={styles.center}>
-          <Text
+          <View
             style={[
-              styles.heading,
-              {
-                fontFamily: displayFont('bold'),
-                fontSize: scaleFont(40),
-                lineHeight: scaleFont(48),
-              },
+              styles.spotlightWrap,
+              spotlight === 'heading' && styles.spotlightTextBox,
             ]}
           >
-            Olá, {student.preferred_name}.
-          </Text>
+            <Text
+              style={[
+                styles.heading,
+                spotlight === 'heading' && styles.headingSpotlight,
+                {
+                  fontFamily: displayFont('bold'),
+                  fontSize: scaleFont(40),
+                  lineHeight: scaleFont(48),
+                },
+              ]}
+            >
+              Olá, {student.preferred_name}.
+            </Text>
+          </View>
 
-          <Text
+          <View
             style={[
-              styles.subtitle,
-              {
-                fontFamily: bodyFont('regular'),
-                fontSize: scaleFont(20),
-                lineHeight: scaleFont(28),
-              },
+              styles.spotlightWrap,
+              spotlight === 'subtitle' && styles.spotlightTextBox,
             ]}
           >
-            Tudo pronto para começarmos.
-          </Text>
+            <Text
+              style={[
+                styles.subtitle,
+                spotlight === 'subtitle' && styles.subtitleSpotlight,
+                {
+                  fontFamily: bodyFont('regular'),
+                  fontSize: scaleFont(20),
+                  lineHeight: scaleFont(28),
+                },
+              ]}
+            >
+              Tudo pronto para começarmos.
+            </Text>
+          </View>
 
           <Button
             label={student.calibrated ? 'Continuar estudos' : 'Começar'}
@@ -169,7 +201,7 @@ export default function StudentWelcomeScreen() {
             variant="primary"
             size="studentPrimary"
             rightIcon={<ArrowRight size={22} color={colors.accentInk} />}
-            style={styles.cta}
+            style={[styles.cta, spotlight === 'cta' && styles.ctaSpotlight]}
           />
         </View>
 
@@ -251,24 +283,47 @@ const createStyles = (c: ColorPalette) =>
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      gap: spacing.lg,
+      gap: spacing.md,
       paddingHorizontal: spacing.sm,
+    },
+    spotlightWrap: {
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      borderRadius: radii.lg,
+      borderWidth: 1.5,
+      borderColor: 'transparent',
+    },
+    spotlightTextBox: {
+      backgroundColor: c.accentCyanSoft,
+      borderColor: c.accentCyan,
     },
     heading: {
       color: c.textPrimary,
       textAlign: 'center',
       letterSpacing: -0.8,
     },
+    headingSpotlight: {
+      color: c.accentCyan,
+    },
     subtitle: {
       color: c.textSecondaryCard,
       textAlign: 'center',
       maxWidth: 440,
+    },
+    subtitleSpotlight: {
+      color: c.textPrimary,
     },
     cta: {
       width: '100%',
       maxWidth: 340,
       marginTop: spacing.md,
       borderRadius: radii.lg,
+    },
+    ctaSpotlight: {
+      backgroundColor: c.accentCyanHover,
+      borderWidth: 2.5,
+      borderColor: c.textPrimary,
+      transform: [{ scale: 1.02 }],
     },
     footer: {
       alignItems: 'center',

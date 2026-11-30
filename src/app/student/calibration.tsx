@@ -31,8 +31,9 @@ export default function StudentCalibrationScreen() {
     tabletStatus,
     isVoiceCompanionActive,
     applyStudentUpdate,
-    hasNarratedScreen,
-    markScreenNarrated,
+    planAndRecordScreenEntry,
+    markDialogueFacts,
+    getAgentDialogueMetadata,
   } = useStudentSession();
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
@@ -48,10 +49,15 @@ export default function StudentCalibrationScreen() {
     }
     return initial;
   });
-  const [speakingOption, setSpeakingOption] = useState<CalibrationOptionKey | null>(null);
+  const [spotlight, setSpotlight] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const handoffSpeechToSessionRef = useRef(false);
   const hasStudent = Boolean(student);
+
+  const planEntryRef = useRef(planAndRecordScreenEntry);
+  useEffect(() => {
+    planEntryRef.current = planAndRecordScreenEntry;
+  }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
     if (!hasStudent) {
@@ -60,16 +66,29 @@ export default function StudentCalibrationScreen() {
     }
   }, [hasStudent]);
 
+  // Orientação contextual em tempo real: acende cada card conforme a ClarIA fala sobre ele
   useEffect(() => {
-    if (!studentId || !isVoiceCompanionActive) return;
-    if (hasNarratedScreen('calibration')) return;
+    if (!studentId) return;
+    let active = true;
 
-    markScreenNarrated('calibration');
-    void speakPtBr(
-      'Nesta tela, você escolhe como fica mais confortável estudar: ouvir, ler maior ou falar, e também pode escolher entre tema escuro ou claro. Depois, toque em aplicar e continuar.',
-      { studentId }
-    );
-  }, [hasNarratedScreen, isVoiceCompanionActive, markScreenNarrated, studentId]);
+    void planEntryRef.current('calibration').then((plan) => {
+      if (!active || !plan.shouldSpeak) return;
+      void speakPtBr(plan.text, {
+        studentId,
+        cues: plan.cues,
+        onHighlightChange: (target) => {
+          if (active) setSpotlight(target);
+        },
+        onDone: () => {
+          if (active) setSpotlight(null);
+        },
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [studentId]);
 
   useEffect(() => {
     return () => {
@@ -102,13 +121,13 @@ export default function StudentCalibrationScreen() {
     if (willSelect) {
       void speakPtBr(voiceFeedback, {
         studentId: student.id,
-        onLoading: () => setSpeakingOption(optionKey),
-        onStart: () => setSpeakingOption(optionKey),
-        onDone: () => setSpeakingOption((curr) => (curr === optionKey ? null : curr)),
+        onLoading: () => setSpotlight(optionKey),
+        onStart: () => setSpotlight(optionKey),
+        onDone: () => setSpotlight((curr) => (curr === optionKey ? null : curr)),
       });
-    } else if (speakingOption === optionKey) {
+    } else if (spotlight === optionKey) {
       void stopSpeaking();
-      setSpeakingOption(null);
+      setSpotlight(null);
     }
   };
 
@@ -116,13 +135,15 @@ export default function StudentCalibrationScreen() {
     if (isVoiceCompanionActive || selected.has('ouvir')) {
       void speakPtBr(mode === 'light' ? 'Tema claro ativado.' : 'Tema escuro ativado.', {
         studentId: student.id,
+        onStart: () => setSpotlight('theme'),
+        onDone: () => setSpotlight((curr) => (curr === 'theme' ? null : curr)),
       });
     }
   };
 
   const handleFinish = async () => {
     setSubmitting(true);
-    setSpeakingOption(null);
+    setSpotlight(null);
     await stopSpeaking();
 
     const chosen = Array.from(selected);
@@ -160,6 +181,7 @@ export default function StudentCalibrationScreen() {
             preferred_name: student.preferred_name,
             difficulties: student.difficulties,
             calibration_preferences: finalPrefs,
+            dialogue_memory: getAgentDialogueMetadata(),
           },
         });
       } catch {
@@ -168,15 +190,21 @@ export default function StudentCalibrationScreen() {
 
       applyStudentUpdate(updatedStudent, agentResponse?.ui_adaptations ?? null);
 
-      markScreenNarrated('session');
-      handoffSpeechToSessionRef.current = true;
-      if (agentResponse?.speech?.should_speak) {
-        void playAgentSpeech(agentResponse.speech);
-      } else if (finalPrefs.includes('ouvir') || finalPrefs.includes('falar')) {
-        void speakPtBr(
-          `Preferências aplicadas, ${student.preferred_name}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`,
-          { studentId: student.id }
-        );
+      const spokenWelcome =
+        agentResponse?.speech?.should_speak
+          ? agentResponse.speech.text
+          : finalPrefs.includes('ouvir') || finalPrefs.includes('falar')
+            ? `Preferências aplicadas, ${student.preferred_name}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`
+            : '';
+
+      if (spokenWelcome) {
+        markDialogueFacts('session', ['explained_session_modules'], spokenWelcome);
+        handoffSpeechToSessionRef.current = true;
+        if (agentResponse?.speech?.should_speak) {
+          void playAgentSpeech(agentResponse.speech);
+        } else {
+          void speakPtBr(spokenWelcome, { studentId: student.id });
+        }
       }
 
       router.replace('/student/session');
@@ -246,7 +274,7 @@ export default function StudentCalibrationScreen() {
         <View style={styles.grid}>
           {CALIBRATION_OPTIONS.map((opt) => {
             const isSelected = selected.has(opt.key);
-            const isCardSpeaking = speakingOption === opt.key;
+            const isCardSpotlight = spotlight === opt.key;
             return (
               <Pressable
                 key={opt.key}
@@ -257,7 +285,7 @@ export default function StudentCalibrationScreen() {
                 style={({ pressed }) => [
                   styles.optionCard,
                   isSelected && styles.optionCardSelected,
-                  isCardSpeaking && styles.optionCardSpeaking,
+                  isCardSpotlight && styles.optionCardSpotlight,
                   pressed && styles.pressed,
                 ]}
               >
@@ -269,10 +297,10 @@ export default function StudentCalibrationScreen() {
                   style={[
                     styles.iconWrap,
                     isSelected && styles.iconWrapSelected,
-                    isCardSpeaking && styles.iconWrapSpeaking,
+                    isCardSpotlight && styles.iconWrapSpotlight,
                   ]}
                 >
-                  {renderIcon(opt.key, isSelected || isCardSpeaking)}
+                  {renderIcon(opt.key, isSelected || isCardSpotlight)}
                 </View>
 
                 <Text
@@ -296,11 +324,12 @@ export default function StudentCalibrationScreen() {
           })}
         </View>
 
-        {/* Seção de Tema dentro de Ajustes */}
-        <View style={styles.themeBox}>
+        {/* Seção de Tema com destaque sincronizado em tempo real */}
+        <View style={[styles.themeBox, spotlight === 'theme' && styles.themeBoxSpotlight]}>
           <Text
             style={[
               styles.themeLabel,
+              spotlight === 'theme' && styles.themeLabelSpotlight,
               { fontFamily: bodyFont('semibold'), fontSize: scaleFont(15) },
             ]}
           >
@@ -316,7 +345,7 @@ export default function StudentCalibrationScreen() {
             loading={submitting}
             variant="primary"
             size="studentPrimary"
-            style={styles.finishBtn}
+            style={[styles.finishBtn, spotlight === 'finish' && styles.finishBtnSpotlight]}
           />
         </View>
       </View>
@@ -389,10 +418,11 @@ const createStyles = (c: ColorPalette) =>
       backgroundColor: c.accentCyanSoft,
       borderColor: c.accentCyan,
     },
-    optionCardSpeaking: {
-      borderWidth: 2,
-      borderColor: c.textPrimary,
+    optionCardSpotlight: {
+      borderWidth: 2.5,
+      borderColor: c.accentCyan,
       backgroundColor: c.accentCyanSoft,
+      transform: [{ scale: 1.02 }],
     },
     checkCircle: {
       position: 'absolute',
@@ -422,8 +452,10 @@ const createStyles = (c: ColorPalette) =>
     iconWrapSelected: {
       backgroundColor: c.accentCyanSoft,
     },
-    iconWrapSpeaking: {
+    iconWrapSpotlight: {
       backgroundColor: c.accentCyanSoft,
+      borderWidth: 1.5,
+      borderColor: c.accentCyan,
     },
     optionTitle: {
       color: c.textPrimary,
@@ -438,10 +470,21 @@ const createStyles = (c: ColorPalette) =>
       maxWidth: 420,
       alignSelf: 'center',
       gap: spacing.xs + 2,
+      padding: spacing.sm,
+      borderRadius: radii.xl,
+      borderWidth: 1.5,
+      borderColor: 'transparent',
+    },
+    themeBoxSpotlight: {
+      borderColor: c.accentCyan,
+      backgroundColor: c.accentCyanSoft,
     },
     themeLabel: {
       color: c.textSecondaryCard,
       textAlign: 'center',
+    },
+    themeLabelSpotlight: {
+      color: c.accentCyan,
     },
     footer: {
       alignItems: 'center',
@@ -451,6 +494,12 @@ const createStyles = (c: ColorPalette) =>
       width: '100%',
       maxWidth: 360,
       borderRadius: radii.lg,
+    },
+    finishBtnSpotlight: {
+      backgroundColor: c.accentCyanHover,
+      borderWidth: 2.5,
+      borderColor: c.textPrimary,
+      transform: [{ scale: 1.02 }],
     },
     pressed: {
       opacity: 0.86,

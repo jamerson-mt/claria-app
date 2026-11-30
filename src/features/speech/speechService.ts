@@ -9,12 +9,28 @@ import { agentApi } from '@/features/agent/api';
 import type { SpeechPayload } from '@/features/agent/types';
 import { getApiBaseUrl } from '@/services/config';
 
+export interface SpeechCue {
+  /** Trecho da frase que, ao ser pronunciado, ativa o destaque no elemento. */
+  match: string;
+  /** Identificador lógico do elemento na tela a receber destaque visual. */
+  targetId: string;
+}
+
 export interface SpeakOptions {
   rate?: number;
   studentId?: string;
+  cues?: SpeechCue[];
   onLoading?: () => void;
   onStart?: () => void;
+  onHighlightChange?: (targetId: string | null) => void;
+  onProgress?: (progress: number) => void;
   onDone?: () => void;
+}
+
+interface CueWindow {
+  targetId: string;
+  startRatio: number;
+  endRatio: number;
 }
 
 interface CachedPreparedAudio {
@@ -29,14 +45,18 @@ const preparedAudioCache = new Map<string, CachedPreparedAudio>();
 let speechToken = 0;
 let audioModeConfigured = false;
 let activeWebAudio: HTMLAudioElement | null = null;
+let activeWebRafId: number | null = null;
 let activeNativePlayer: AudioPlayer | null = null;
 let activeNativeSub: { remove: () => void } | null = null;
+let activeFallbackTimer: ReturnType<typeof setInterval> | null = null;
+let activeHighlightReset: (() => void) | null = null;
 
-function normalizePtBrPronunciation(text: string): string {
+export function normalizePtBrPronunciation(text: string): string {
   return text
     .trim()
     .replace(/\s+/g, ' ')
-    .replace(/\bclaria\b/gi, 'Claría')
+    .replace(/\bclaria\b/gi, 'Claríia')
+    .replace(/\bclaría\b/gi, 'Claríia')
     .replace(/\beja\b/gi, 'Éja')
     .replace(/\bIA\b/g, 'inteligência artificial')
     .replace(/\b1º\b/g, 'primeiro')
@@ -45,7 +65,66 @@ function normalizePtBrPronunciation(text: string): string {
 
 function buildCacheKey(text: string, rate: number): string {
   const normalized = normalizePtBrPronunciation(text).toLowerCase();
-  return `${getApiBaseUrl()}|ptbr-v3|${rate.toFixed(2)}|${normalized}`;
+  return `${getApiBaseUrl()}|ptbr-clariia-v4|${rate.toFixed(2)}|${normalized}`;
+}
+
+/**
+ * Converte a lista de `cues` (trechos da fala -> targetId) em janelas proporcionais [0..1]
+ * ponderadas pelas pausas naturais de pontuação em português.
+ */
+function buildCueTimeline(rawText: string, cues?: SpeechCue[]): CueWindow[] {
+  if (!cues || cues.length === 0) return [];
+  const clean = rawText.trim().replace(/\s+/g, ' ');
+  if (!clean) return [];
+
+  // Peso acumulado por caractere (vírgulas e pontos representam pausas mais longas)
+  const cumulative: number[] = new Array(clean.length + 1).fill(0);
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    let weight = 1;
+    if (ch === '.' || ch === '!' || ch === '?') {
+      weight = 7;
+    } else if (ch === ',' || ch === ';' || ch === ':') {
+      weight = 4;
+    } else if (ch === ' ') {
+      weight = 0.6;
+    }
+    cumulative[i + 1] = cumulative[i] + weight;
+  }
+
+  const totalWeight = cumulative[clean.length] || 1;
+  const lower = clean.toLowerCase();
+  const windows: CueWindow[] = [];
+
+  for (const cue of cues) {
+    const needle = cue.match.trim().toLowerCase();
+    if (!needle) continue;
+    const startIdx = lower.indexOf(needle);
+    if (startIdx < 0) continue;
+    const endIdx = Math.min(clean.length, startIdx + needle.length);
+    const startRatio = Math.max(0, cumulative[startIdx] / totalWeight - 0.02);
+    const endRatio = Math.min(1, cumulative[endIdx] / totalWeight + 0.035);
+    windows.push({
+      targetId: cue.targetId,
+      startRatio,
+      endRatio,
+    });
+  }
+
+  windows.sort((a, b) => a.startRatio - b.startRatio);
+  return windows;
+}
+
+function resolveActiveCue(timeline: CueWindow[], progress: number): string | null {
+  if (timeline.length === 0) return null;
+  // Procura janela exata que cobre o progresso atual
+  for (let i = timeline.length - 1; i >= 0; i -= 1) {
+    const item = timeline[i];
+    if (progress >= item.startRatio && progress <= item.endRatio) {
+      return item.targetId;
+    }
+  }
+  return null;
 }
 
 function isRealNeuralAudio(speech: SpeechPayload | null | undefined): speech is SpeechPayload {
@@ -72,6 +151,20 @@ async function ensureNativeAudioMode(): Promise<void> {
   }
 }
 
+function cleanupWebRaf(): void {
+  if (activeWebRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(activeWebRafId);
+    activeWebRafId = null;
+  }
+}
+
+function cleanupFallbackTimer(): void {
+  if (activeFallbackTimer !== null) {
+    clearInterval(activeFallbackTimer);
+    activeFallbackTimer = null;
+  }
+}
+
 function cleanupNativePlayer(): void {
   if (activeNativeSub) {
     try {
@@ -95,6 +188,15 @@ function cleanupNativePlayer(): void {
 export async function stopSpeaking(): Promise<void> {
   speechToken += 1;
 
+  cleanupWebRaf();
+  cleanupFallbackTimer();
+
+  if (activeHighlightReset) {
+    const reset = activeHighlightReset;
+    activeHighlightReset = null;
+    reset();
+  }
+
   try {
     await Speech.stop();
   } catch {
@@ -117,9 +219,32 @@ export async function stopSpeaking(): Promise<void> {
 async function playRemoteAudioUrl(
   fullUrl: string,
   token: number,
+  timeline: CueWindow[],
   options: SpeakOptions
 ): Promise<boolean> {
   if (token !== speechToken) return false;
+
+  let lastHighlight: string | null = null;
+  const emitProgress = (progress: number) => {
+    const clamped = Math.max(0, Math.min(1, progress));
+    options.onProgress?.(clamped);
+    if (timeline.length > 0 && options.onHighlightChange) {
+      const nextTarget = resolveActiveCue(timeline, clamped);
+      if (nextTarget !== lastHighlight) {
+        lastHighlight = nextTarget;
+        options.onHighlightChange(nextTarget);
+      }
+    }
+  };
+
+  const clearHighlight = () => {
+    if (lastHighlight !== null) {
+      lastHighlight = null;
+      options.onHighlightChange?.(null);
+    }
+  };
+
+  activeHighlightReset = clearHighlight;
 
   if (Platform.OS === 'web' && typeof Audio !== 'undefined') {
     return new Promise<boolean>((resolve) => {
@@ -127,13 +252,32 @@ async function playRemoteAudioUrl(
       activeWebAudio = audio;
       let settled = false;
 
+      const tick = () => {
+        if (settled || token !== speechToken) {
+          cleanupWebRaf();
+          return;
+        }
+        if (!audio.paused && Number.isFinite(audio.duration) && audio.duration > 0) {
+          emitProgress(audio.currentTime / audio.duration);
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          activeWebRafId = requestAnimationFrame(tick);
+        }
+      };
+
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
+        cleanupWebRaf();
+        clearHighlight();
+        if (activeHighlightReset === clearHighlight) {
+          activeHighlightReset = null;
+        }
         if (activeWebAudio === audio) {
           activeWebAudio = null;
         }
         if (ok) {
+          options.onProgress?.(1);
           options.onDone?.();
         }
         resolve(ok);
@@ -142,6 +286,7 @@ async function playRemoteAudioUrl(
       audio.onplay = () => {
         if (token === speechToken) {
           options.onStart?.();
+          tick();
         }
       };
       audio.onended = () => finish(true);
@@ -166,15 +311,20 @@ async function playRemoteAudioUrl(
         clearTimeout(safetyTimer);
         safetyTimer = null;
       }
+      clearHighlight();
+      if (activeHighlightReset === clearHighlight) {
+        activeHighlightReset = null;
+      }
       cleanupNativePlayer();
       if (ok) {
+        options.onProgress?.(1);
         options.onDone?.();
       }
       resolve(ok);
     };
 
     try {
-      const player = createAudioPlayer(fullUrl, { updateInterval: 150 });
+      const player = createAudioPlayer(fullUrl, { updateInterval: 80 });
       activeNativePlayer = player;
 
       activeNativeSub = player.addListener('playbackStatusUpdate', (status) => {
@@ -186,12 +336,14 @@ async function playRemoteAudioUrl(
           started = true;
           options.onStart?.();
         }
+        if (status.playing && status.duration > 0) {
+          emitProgress(status.currentTime / status.duration);
+        }
         if (status.didJustFinish) {
           finish(true);
         }
       });
 
-      // Fallback de segurança caso o player nunca reporte término
       safetyTimer = setTimeout(() => {
         finish(started);
       }, 30_000);
@@ -206,23 +358,62 @@ async function playRemoteAudioUrl(
 async function speakWithDeviceFallback(
   text: string,
   token: number,
+  timeline: CueWindow[],
   options: SpeakOptions
 ): Promise<void> {
   if (token !== speechToken) return;
   const rate = options.rate ?? DEFAULT_EJA_SPEECH_RATE;
+  const spokenText = normalizePtBrPronunciation(text);
+  const estimatedMs = Math.max(1200, Math.round((spokenText.length * 64) / rate));
+
+  let lastHighlight: string | null = null;
+  const clearHighlight = () => {
+    if (lastHighlight !== null) {
+      lastHighlight = null;
+      options.onHighlightChange?.(null);
+    }
+  };
+  activeHighlightReset = clearHighlight;
 
   return new Promise<void>((resolve) => {
     let settled = false;
+    const startedAt = Date.now();
+
     const finish = () => {
       if (settled) return;
       settled = true;
+      cleanupFallbackTimer();
+      clearHighlight();
+      if (activeHighlightReset === clearHighlight) {
+        activeHighlightReset = null;
+      }
+      options.onProgress?.(1);
       options.onDone?.();
       resolve();
     };
 
     try {
       options.onStart?.();
-      Speech.speak(normalizePtBrPronunciation(text), {
+
+      if (timeline.length > 0 || options.onProgress) {
+        activeFallbackTimer = setInterval(() => {
+          if (settled || token !== speechToken) {
+            cleanupFallbackTimer();
+            return;
+          }
+          const progress = Math.min(0.98, (Date.now() - startedAt) / estimatedMs);
+          options.onProgress?.(progress);
+          if (timeline.length > 0 && options.onHighlightChange) {
+            const nextTarget = resolveActiveCue(timeline, progress);
+            if (nextTarget !== lastHighlight) {
+              lastHighlight = nextTarget;
+              options.onHighlightChange(nextTarget);
+            }
+          }
+        }, 90);
+      }
+
+      Speech.speak(spokenText, {
         language: 'pt-BR',
         rate,
         pitch: 1.0,
@@ -267,9 +458,6 @@ async function resolveBackendLaylaAudioUrl(
   return null;
 }
 
-/**
- * Pré-aquece o áudio da Layla no backend em segundo plano (sem exibir erros).
- */
 export async function preloadSpeech(
   text: string,
   options: { rate?: number; studentId?: string } = {}
@@ -281,8 +469,8 @@ export async function preloadSpeech(
 }
 
 /**
- * Fala em português usando prioritariamente a voz neural Layla servida pelo claria-backend
- * (sem armazenar nenhuma chave da ElevenLabs no app), com fallback automático PT-BR.
+ * Fala em português usando a voz neural Layla servida pelo claria-backend,
+ * sincronizando em tempo real os destaques visuais (`cues`) na tela.
  */
 export async function speakPtBr(text: string, options: SpeakOptions = {}): Promise<void> {
   const clean = text.trim();
@@ -294,26 +482,23 @@ export async function speakPtBr(text: string, options: SpeakOptions = {}): Promi
   await stopSpeaking();
   const token = speechToken;
   const rate = options.rate ?? DEFAULT_EJA_SPEECH_RATE;
+  const timeline = buildCueTimeline(clean, options.cues);
 
   options.onLoading?.();
   const neuralUrl = await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
   if (token !== speechToken) return;
 
   if (neuralUrl) {
-    const played = await playRemoteAudioUrl(neuralUrl, token, options);
+    const played = await playRemoteAudioUrl(neuralUrl, token, timeline, options);
     if (played || token !== speechToken) {
       return;
     }
-    // Se a URL em cache expirou no servidor, limpa o cache local e cai no fallback
     preparedAudioCache.delete(buildCacheKey(clean, rate));
   }
 
-  await speakWithDeviceFallback(clean, token, options);
+  await speakWithDeviceFallback(clean, token, timeline, options);
 }
 
-/**
- * Reproduz a fala já retornada em um payload do Agente ClarIA (ex.: /calibrate ou /interact).
- */
 export async function playAgentSpeech(
   speech: SpeechPayload | null | undefined,
   options: SpeakOptions = {}
@@ -324,16 +509,17 @@ export async function playAgentSpeech(
 
   await stopSpeaking();
   const token = speechToken;
+  const timeline = buildCueTimeline(speech.text, options.cues);
 
   if (isRealNeuralAudio(speech) && speech.audio_url) {
     const fullUrl = resolveFullAudioUrl(speech.audio_url);
-    const played = await playRemoteAudioUrl(fullUrl, token, options);
+    const played = await playRemoteAudioUrl(fullUrl, token, timeline, options);
     if (played || token !== speechToken) {
       return;
     }
   }
 
-  await speakWithDeviceFallback(speech.text, token, {
+  await speakWithDeviceFallback(speech.text, token, timeline, {
     ...options,
     rate: speech.rate || options.rate || DEFAULT_EJA_SPEECH_RATE,
   });
