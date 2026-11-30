@@ -1,11 +1,11 @@
 import { router } from 'expo-router';
-import { ArrowLeft, BookOpen, Check, Sparkles, Volume2 } from 'lucide-react-native';
+import { ArrowLeft, BookOpen, LogOut, Sparkles, Volume2 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
-import { Card } from '@/components/ui/Card';
-import { PulseDot } from '@/components/ui/PulseDot';
+import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
@@ -15,13 +15,26 @@ import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
 
 const POLL_INTERVAL_MS = 4000;
 
+type ModuleKey = 'experiencia' | 'leitura';
+
 export default function StudentSessionScreen() {
   const { displayFont, bodyFont, scaleFont } = useClarIATheme();
-  const { tabletStatus, adaptations, refreshStatus } = useStudentSession();
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const {
+    tabletStatus,
+    isVoiceCompanionActive,
+    refreshStatus,
+    hasNarratedScreen,
+    markScreenNarrated,
+    unlinkSelf,
+  } = useStudentSession();
+
+  const [activeModule, setActiveModule] = useState<ModuleKey | null>(null);
+  const [unlinkSheetOpen, setUnlinkSheetOpen] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
 
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
+  const studentName = student?.preferred_name ?? null;
 
   useEffect(() => {
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
@@ -29,6 +42,18 @@ export default function StudentSessionScreen() {
       router.replace('/student');
     }
   }, [studentId, tabletStatus]);
+
+  // Orientação única por voz ao entrar na sessão quando o acompanhamento da ClarIA está ativo
+  useEffect(() => {
+    if (!studentId || !studentName || !isVoiceCompanionActive) return;
+    if (hasNarratedScreen('session')) return;
+
+    markScreenNarrated('session');
+    void speakPtBr(
+      `Sessão pronta, ${studentName}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`,
+      { studentId }
+    );
+  }, [hasNarratedScreen, isVoiceCompanionActive, markScreenNarrated, studentId, studentName]);
 
   useEffect(() => {
     const intervalId = setInterval(() => {
@@ -39,7 +64,7 @@ export default function StudentSessionScreen() {
     };
   }, [refreshStatus]);
 
-  // Encerra áudio somente quando o estudante sair da tela de sessão
+  // Encerra áudio somente ao sair desta tela
   useEffect(() => {
     return () => {
       void stopSpeaking();
@@ -55,16 +80,31 @@ export default function StudentSessionScreen() {
       ? student.preferences.map((key) => CALIBRATION_LABELS[key] ?? key)
       : ['Texto ampliado', 'Toque facilitado'];
 
-  const handleModulePreview = (title: string) => {
+  const handleModulePress = (key: ModuleKey, title: string) => {
     const message = `${title} já está com seu perfil adaptado pronto para a próxima etapa da ClarIA, ${student.preferred_name}.`;
-    setFeedback(message);
-    void speakPtBr(message, { studentId: student.id });
+    setActiveModule(key);
+    void speakPtBr(message, {
+      studentId: student.id,
+      onStart: () => setActiveModule(key),
+      onDone: () => setActiveModule((curr) => (curr === key ? null : curr)),
+    });
+  };
+
+  const handleConfirmUnlink = async () => {
+    setUnlinking(true);
+    try {
+      await unlinkSelf();
+      setUnlinkSheetOpen(false);
+      router.replace('/student');
+    } finally {
+      setUnlinking(false);
+    }
   };
 
   return (
     <ScreenContainer scroll maxWidth={720}>
       <View style={styles.layout}>
-        {/* Cabeçalho */}
+        {/* Cabeçalho limpo */}
         <View style={styles.header}>
           <Pressable
             onPress={() => {
@@ -72,11 +112,11 @@ export default function StudentSessionScreen() {
               router.replace('/student/welcome');
             }}
             accessibilityRole="button"
-            accessibilityLabel="Voltar para a tela de acolhimento"
+            accessibilityLabel="Voltar para a tela inicial do aluno"
             style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
           >
             <ArrowLeft size={18} color={colors.textSecondaryCard} />
-            <Text style={[styles.backText, { fontFamily: bodyFont('semibold') }]}>Acolhimento</Text>
+            <Text style={[styles.backText, { fontFamily: bodyFont('semibold') }]}>Voltar</Text>
           </Pressable>
 
           <BrandWordmark size="sm" />
@@ -94,20 +134,8 @@ export default function StudentSessionScreen() {
           </Pressable>
         </View>
 
-        {/* Resumo do perfil adaptado */}
+        {/* Título limpo + apenas tags de acessibilidade ativas */}
         <View style={styles.hero}>
-          <View style={styles.adaptedPill}>
-            <Check size={15} color={colors.statusEmeraldText} />
-            <Text
-              style={[
-                styles.adaptedPillText,
-                { fontFamily: bodyFont('semibold'), fontSize: scaleFont(13) },
-              ]}
-            >
-              Perfil adaptado aplicado
-            </Text>
-          </View>
-
           <Text
             style={[
               styles.heading,
@@ -121,37 +149,24 @@ export default function StudentSessionScreen() {
             Sessão pronta, {student.preferred_name}.
           </Text>
 
-          <Text
-            style={[
-              styles.summary,
-              { fontFamily: bodyFont('regular'), fontSize: scaleFont(16) },
-            ]}
-          >
-            Seu ambiente foi ajustado automaticamente para tornar as atividades mais leves e claras.
-          </Text>
-
           <View style={styles.pillsRow}>
             {activeLabels.map((label) => (
               <Badge key={label} label={label} tone="cyan" />
             ))}
-            {adaptations ? (
-              <Badge
-                label={`Apoio nível ${adaptations.scaffolding_level}`}
-                tone="emerald"
-              />
-            ) : null}
           </View>
         </View>
 
-        {/* Hub inicial dos módulos pedagógicos */}
+        {/* Módulos com destaque visual direto no botão clicado (sem popup de texto) */}
         <View style={styles.modulesGrid}>
           <Pressable
-            onPress={() => handleModulePreview('Experiência ClarIA')}
+            onPress={() => handleModulePress('experiencia', 'Experiência ClarIA')}
             accessibilityRole="button"
+            accessibilityState={{ selected: activeModule === 'experiencia' }}
             accessibilityLabel="Experiência ClarIA: letras, palavras e apoio por voz"
             style={({ pressed }) => [
               styles.moduleCard,
               styles.moduleCardPrimary,
+              activeModule === 'experiencia' && styles.moduleCardSpeaking,
               pressed && styles.pressed,
             ]}
           >
@@ -176,13 +191,31 @@ export default function StudentSessionScreen() {
                 Letras, palavras cotidianas e soletração guiada por voz.
               </Text>
             </View>
+            <View
+              style={[
+                styles.speakIndicator,
+                activeModule === 'experiencia' && styles.speakIndicatorActive,
+              ]}
+            >
+              <Volume2
+                size={18}
+                color={
+                  activeModule === 'experiencia' ? colors.accentInk : colors.textSecondaryCard
+                }
+              />
+            </View>
           </Pressable>
 
           <Pressable
-            onPress={() => handleModulePreview('Leitura e Compreensão')}
+            onPress={() => handleModulePress('leitura', 'Leitura e Compreensão')}
             accessibilityRole="button"
+            accessibilityState={{ selected: activeModule === 'leitura' }}
             accessibilityLabel="Leitura e Compreensão: textos do cotidiano com áudio guiado"
-            style={({ pressed }) => [styles.moduleCard, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.moduleCard,
+              activeModule === 'leitura' && styles.moduleCardSpeaking,
+              pressed && styles.pressed,
+            ]}
           >
             <View style={styles.moduleIcon}>
               <BookOpen size={24} color={colors.accentCyan} />
@@ -205,40 +238,63 @@ export default function StudentSessionScreen() {
                 Textos do cotidiano com leitura sincronizada e modo foco.
               </Text>
             </View>
+            <View
+              style={[
+                styles.speakIndicator,
+                activeModule === 'leitura' && styles.speakIndicatorActive,
+              ]}
+            >
+              <Volume2
+                size={18}
+                color={activeModule === 'leitura' ? colors.accentInk : colors.textSecondaryCard}
+              />
+            </View>
           </Pressable>
         </View>
 
-        {feedback ? (
-          <Card tone="cyan" style={styles.feedbackCard}>
-            <View style={styles.feedbackRow}>
-              <Volume2 size={20} color={colors.accentCyan} />
-              <Text
-                style={[
-                  styles.feedbackText,
-                  { fontFamily: bodyFont('medium'), fontSize: scaleFont(15) },
-                ]}
-              >
-                {feedback}
-              </Text>
-            </View>
-          </Card>
-        ) : null}
-
-        {/* Status de conexão à aula */}
+        {/* Rodapé minimalista: opção de desvincular conta */}
         <View style={styles.footer}>
-          <View style={styles.connectedPill}>
-            <PulseDot tone="emerald" size={8} />
+          <Pressable
+            onPress={() => setUnlinkSheetOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Sair da conta e encerrar este número"
+            style={({ pressed }) => [styles.unlinkLink, pressed && styles.pressed]}
+          >
+            <LogOut size={16} color={colors.textSecondary} />
             <Text
               style={[
-                styles.connectedText,
+                styles.unlinkText,
                 { fontFamily: bodyFont('medium'), fontSize: scaleFont(14) },
               ]}
             >
-              Conectado à aula • {tabletStatus.classroom_name}
+              Sair da conta
             </Text>
-          </View>
+          </Pressable>
         </View>
       </View>
+
+      <BottomSheet
+        visible={unlinkSheetOpen}
+        title="Sair da sua conta?"
+        subtitle="O número atual será encerrado e este tablet ficará livre para o próximo acesso."
+        onClose={() => setUnlinkSheetOpen(false)}
+      >
+        <Button
+          label="Sim, desvincular conta"
+          variant="amber"
+          size="student"
+          loading={unlinking}
+          onPress={() => void handleConfirmUnlink()}
+          fullWidth
+        />
+        <Button
+          label="Continuar na aula"
+          variant="surface"
+          size="student"
+          onPress={() => setUnlinkSheetOpen(false)}
+          fullWidth
+        />
+      </BottomSheet>
     </ScreenContainer>
   );
 }
@@ -282,55 +338,40 @@ const styles = StyleSheet.create({
   hero: {
     alignItems: 'center',
     gap: spacing.md,
-  },
-  adaptedPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-    backgroundColor: colors.statusEmeraldSoft,
-    borderWidth: 1,
-    borderColor: colors.statusEmeraldBorder,
-  },
-  adaptedPillText: {
-    color: colors.statusEmeraldText,
+    paddingTop: spacing.xs,
   },
   heading: {
     color: colors.textPrimary,
     textAlign: 'center',
     letterSpacing: -0.6,
   },
-  summary: {
-    color: colors.textSecondaryCard,
-    textAlign: 'center',
-    maxWidth: 480,
-    lineHeight: 24,
-  },
   pillsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
     gap: spacing.xs,
-    marginTop: spacing.xs,
   },
   modulesGrid: {
     gap: spacing.md,
   },
   moduleCard: {
-    minHeight: 104,
+    minHeight: 108,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     padding: spacing.lg,
     borderRadius: radii.xl,
     backgroundColor: colors.bgSurface,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.borderMedium,
   },
   moduleCardPrimary: {
     borderColor: colors.accentCyanBorder,
+  },
+  moduleCardSpeaking: {
+    backgroundColor: colors.accentCyanSoft,
+    borderColor: colors.accentCyan,
+    borderWidth: 2,
   },
   moduleIcon: {
     width: 56,
@@ -354,36 +395,34 @@ const styles = StyleSheet.create({
     color: colors.textSecondaryCard,
     lineHeight: 20,
   },
-  feedbackCard: {
-    padding: spacing.md,
-  },
-  feedbackRow: {
-    flexDirection: 'row',
+  speakIndicator: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.pill,
+    backgroundColor: colors.bgSurfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
     alignItems: 'center',
-    gap: spacing.sm,
+    justifyContent: 'center',
   },
-  feedbackText: {
-    flex: 1,
-    color: colors.textPrimary,
-    lineHeight: 22,
+  speakIndicatorActive: {
+    backgroundColor: colors.accentCyan,
+    borderColor: colors.textPrimary,
   },
   footer: {
     alignItems: 'center',
-    paddingTop: spacing.sm,
+    paddingTop: spacing.md,
   },
-  connectedPill: {
+  unlinkLink: {
+    minHeight: touchTargets.teacher,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    borderRadius: radii.pill,
-    backgroundColor: colors.statusEmeraldSoft,
-    borderWidth: 1,
-    borderColor: colors.statusEmeraldBorder,
   },
-  connectedText: {
-    color: colors.statusEmeraldText,
+  unlinkText: {
+    color: colors.textSecondary,
   },
   pressed: {
     opacity: 0.85,

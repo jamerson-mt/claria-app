@@ -51,6 +51,12 @@ export const accessApi = {
     return apiRequest<TabletStatusResponse>(`/api/v1/access/tablets/${pairingId}/status`);
   },
 
+  releaseTablet(pairingId: string): Promise<void> {
+    return apiRequest<void>(`/api/v1/access/tablets/${pairingId}/release`, {
+      method: 'POST',
+    });
+  },
+
   syncStudentCalibration(
     studentId: string,
     preferences: string[],

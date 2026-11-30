@@ -32,9 +32,20 @@ let activeWebAudio: HTMLAudioElement | null = null;
 let activeNativePlayer: AudioPlayer | null = null;
 let activeNativeSub: { remove: () => void } | null = null;
 
+function normalizePtBrPronunciation(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\bclaria\b/gi, 'Claría')
+    .replace(/\beja\b/gi, 'Éja')
+    .replace(/\bIA\b/g, 'inteligência artificial')
+    .replace(/\b1º\b/g, 'primeiro')
+    .replace(/\b2º\b/g, 'segundo');
+}
+
 function buildCacheKey(text: string, rate: number): string {
-  const normalized = text.trim().replace(/\s+/g, ' ').toLowerCase();
-  return `${getApiBaseUrl()}|${rate.toFixed(2)}|${normalized}`;
+  const normalized = normalizePtBrPronunciation(text).toLowerCase();
+  return `${getApiBaseUrl()}|ptbr-v3|${rate.toFixed(2)}|${normalized}`;
 }
 
 function isRealNeuralAudio(speech: SpeechPayload | null | undefined): speech is SpeechPayload {
@@ -211,7 +222,7 @@ async function speakWithDeviceFallback(
 
     try {
       options.onStart?.();
-      Speech.speak(text, {
+      Speech.speak(normalizePtBrPronunciation(text), {
         language: 'pt-BR',
         rate,
         pitch: 1.0,
@@ -238,7 +249,7 @@ async function resolveBackendLaylaAudioUrl(
 
   try {
     const prepared = await agentApi.prepareSpeech({
-      text,
+      text: normalizePtBrPronunciation(text),
       student_id: studentId,
       speech_rate: rate,
     });

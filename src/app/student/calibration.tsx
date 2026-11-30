@@ -2,7 +2,6 @@ import { router } from 'expo-router';
 import { ArrowLeft, Check, Mic, Type, Volume2 } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Badge } from '@/components/ui/Badge';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
@@ -20,8 +19,15 @@ import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
 
 export default function StudentCalibrationScreen() {
   const { displayFont, bodyFont, scaleFont, setAdaptive } = useClarIATheme();
-  const { tabletStatus, applyStudentUpdate } = useStudentSession();
+  const {
+    tabletStatus,
+    isVoiceCompanionActive,
+    applyStudentUpdate,
+    hasNarratedScreen,
+    markScreenNarrated,
+  } = useStudentSession();
   const student = tabletStatus?.student ?? null;
+  const studentId = student?.id ?? null;
 
   const [selected, setSelected] = useState<Set<CalibrationOptionKey>>(() => {
     const initial = new Set<CalibrationOptionKey>();
@@ -34,6 +40,7 @@ export default function StudentCalibrationScreen() {
     }
     return initial;
   });
+  const [speakingOption, setSpeakingOption] = useState<CalibrationOptionKey | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const handoffSpeechToSessionRef = useRef(false);
   const hasStudent = Boolean(student);
@@ -44,6 +51,18 @@ export default function StudentCalibrationScreen() {
       router.replace('/student');
     }
   }, [hasStudent]);
+
+  // Orientação da ClarIA ao entrar pela primeira vez (se acompanhamento estiver ativo)
+  useEffect(() => {
+    if (!studentId || !isVoiceCompanionActive) return;
+    if (hasNarratedScreen('calibration')) return;
+
+    markScreenNarrated('calibration');
+    void speakPtBr(
+      'Nesta tela, você escolhe como fica mais confortável estudar: ouvir, ler maior ou falar. Depois, toque em aplicar e continuar.',
+      { studentId }
+    );
+  }, [hasNarratedScreen, isVoiceCompanionActive, markScreenNarrated, studentId]);
 
   // Interrompe áudio ao sair da tela, exceto na transição intencional para a sessão pronta
   useEffect(() => {
@@ -76,12 +95,21 @@ export default function StudentCalibrationScreen() {
     });
 
     if (willSelect) {
-      void speakPtBr(voiceFeedback, { studentId: student.id });
+      void speakPtBr(voiceFeedback, {
+        studentId: student.id,
+        onLoading: () => setSpeakingOption(optionKey),
+        onStart: () => setSpeakingOption(optionKey),
+        onDone: () => setSpeakingOption((curr) => (curr === optionKey ? null : curr)),
+      });
+    } else if (speakingOption === optionKey) {
+      void stopSpeaking();
+      setSpeakingOption(null);
     }
   };
 
   const handleFinish = async () => {
     setSubmitting(true);
+    setSpeakingOption(null);
     await stopSpeaking();
 
     const chosen = Array.from(selected);
@@ -102,10 +130,8 @@ export default function StudentCalibrationScreen() {
         : 'tradicional';
 
     try {
-      // 1. Sincroniza calibragem no módulo Access (chamada ao vivo do professor)
       const updatedStudent = await accessApi.syncStudentCalibration(student.id, finalPrefs, true);
 
-      // 2. Inicializa base MAPE-K no módulo Agent (totalmente isolado do Access)
       let agentResponse = null;
       try {
         agentResponse = await agentApi.calibrate({
@@ -129,19 +155,20 @@ export default function StudentCalibrationScreen() {
 
       applyStudentUpdate(updatedStudent, agentResponse?.ui_adaptations ?? null);
 
+      // Evita duplicação com a orientação automática da tela seguinte
+      markScreenNarrated('session');
       handoffSpeechToSessionRef.current = true;
-      if (agentResponse?.speech) {
+      if (agentResponse?.speech?.should_speak) {
         void playAgentSpeech(agentResponse.speech);
-      } else {
+      } else if (finalPrefs.includes('ouvir') || finalPrefs.includes('falar')) {
         void speakPtBr(
-          `Preferências aplicadas, ${student.preferred_name}. Tudo pronto para continuar.`,
+          `Preferências aplicadas, ${student.preferred_name}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`,
           { studentId: student.id }
         );
       }
 
       router.replace('/student/session');
     } catch {
-      // Fallback gracioso em caso de oscilação de rede
       applyStudentUpdate({ ...student, calibrated: true, preferences: finalPrefs }, null);
       router.replace('/student/session');
     } finally {
@@ -149,8 +176,8 @@ export default function StudentCalibrationScreen() {
     }
   };
 
-  const renderIcon = (key: CalibrationOptionKey, isSelected: boolean) => {
-    const color = isSelected ? colors.accentCyan : colors.textPrimary;
+  const renderIcon = (key: CalibrationOptionKey, highlighted: boolean) => {
+    const color = highlighted ? colors.accentCyan : colors.textPrimary;
     switch (key) {
       case 'ouvir':
         return <Volume2 size={30} color={color} />;
@@ -164,7 +191,7 @@ export default function StudentCalibrationScreen() {
   return (
     <ScreenContainer scroll maxWidth={720}>
       <View style={styles.layout}>
-        {/* Header */}
+        {/* Header limpo */}
         <View style={styles.header}>
           <Pressable
             onPress={() => {
@@ -179,7 +206,6 @@ export default function StudentCalibrationScreen() {
             <Text style={[styles.backText, { fontFamily: bodyFont('semibold') }]}>Voltar</Text>
           </Pressable>
 
-          <Badge label="Calibragem • Tela 1" tone="cyan" />
           <BrandWordmark size="sm" />
         </View>
 
@@ -211,6 +237,7 @@ export default function StudentCalibrationScreen() {
         <View style={styles.grid}>
           {CALIBRATION_OPTIONS.map((opt) => {
             const isSelected = selected.has(opt.key);
+            const isCardSpeaking = speakingOption === opt.key;
             return (
               <Pressable
                 key={opt.key}
@@ -221,6 +248,7 @@ export default function StudentCalibrationScreen() {
                 style={({ pressed }) => [
                   styles.optionCard,
                   isSelected && styles.optionCardSelected,
+                  isCardSpeaking && styles.optionCardSpeaking,
                   pressed && styles.pressed,
                 ]}
               >
@@ -228,8 +256,14 @@ export default function StudentCalibrationScreen() {
                   {isSelected ? <Check size={14} color={colors.accentInk} /> : null}
                 </View>
 
-                <View style={[styles.iconWrap, isSelected && styles.iconWrapSelected]}>
-                  {renderIcon(opt.key, isSelected)}
+                <View
+                  style={[
+                    styles.iconWrap,
+                    isSelected && styles.iconWrapSelected,
+                    isCardSpeaking && styles.iconWrapSpeaking,
+                  ]}
+                >
+                  {renderIcon(opt.key, isSelected || isCardSpeaking)}
                 </View>
 
                 <Text
@@ -333,6 +367,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accentCyanSoft,
     borderColor: colors.accentCyan,
   },
+  optionCardSpeaking: {
+    borderWidth: 2,
+    borderColor: colors.textPrimary,
+    backgroundColor: 'rgba(34, 211, 238, 0.20)',
+  },
   checkCircle: {
     position: 'absolute',
     top: spacing.md,
@@ -360,6 +399,9 @@ const styles = StyleSheet.create({
   },
   iconWrapSelected: {
     backgroundColor: 'rgba(34, 211, 238, 0.16)',
+  },
+  iconWrapSpeaking: {
+    backgroundColor: 'rgba(34, 211, 238, 0.28)',
   },
   optionTitle: {
     color: colors.textPrimary,

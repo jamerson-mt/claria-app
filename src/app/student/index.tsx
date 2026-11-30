@@ -31,7 +31,6 @@ export default function StudentWaitingScreen() {
   } = useStudentSession();
 
   const [voicePhase, setVoicePhase] = useState<'idle' | 'loading' | 'speaking'>('idle');
-  const [caption, setCaption] = useState<string | null>(null);
   const [roomSheetOpen, setRoomSheetOpen] = useState(false);
   const redirectedRef = useRef(false);
 
@@ -78,7 +77,6 @@ export default function StudentWaitingScreen() {
   const handleSpeakNumber = async () => {
     if (!tabletStatus?.code) return;
     const phrase = getPairingPhrase(tabletStatus.code);
-    setCaption(phrase);
     await speakPtBr(phrase, {
       onLoading: () => setVoicePhase('loading'),
       onStart: () => setVoicePhase('speaking'),
@@ -201,20 +199,11 @@ export default function StudentWaitingScreen() {
                 size="studentPrimary"
                 leftIcon={<Volume2 size={24} color={colors.accentInk} />}
                 accessibilityLabel={`Ouvir meu número ${tabletStatus.code} em voz alta`}
-                style={styles.speakBtn}
+                style={[
+                  styles.speakBtn,
+                  voicePhase !== 'idle' && styles.speakBtnActive,
+                ]}
               />
-
-              {caption ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    styles.caption,
-                    { fontFamily: bodyFont('regular'), fontSize: scaleFont(15) },
-                  ]}
-                >
-                  “{caption}”
-                </Text>
-              ) : null}
             </>
           ) : null}
         </View>
@@ -348,7 +337,7 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     backgroundColor: colors.bgSurface,
     borderRadius: radii.xl,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.borderMedium,
     paddingVertical: spacing.xxl,
     paddingHorizontal: spacing.xl,
@@ -357,6 +346,7 @@ const styles = StyleSheet.create({
   },
   pairingCardSpeaking: {
     borderColor: colors.accentCyan,
+    backgroundColor: colors.bgSurfaceElevated,
   },
   eyebrow: {
     color: colors.textSecondaryCard,
@@ -388,11 +378,10 @@ const styles = StyleSheet.create({
     maxWidth: 340,
     borderRadius: radii.lg,
   },
-  caption: {
-    color: colors.textSecondary,
-    textAlign: 'center',
-    maxWidth: 420,
-    lineHeight: 22,
+  speakBtnActive: {
+    backgroundColor: colors.accentCyanHover,
+    borderWidth: 2,
+    borderColor: colors.textPrimary,
   },
   footer: {
     alignItems: 'center',

@@ -14,6 +14,7 @@ import type {
   TabletStatusResponse,
 } from '@/features/access/types';
 import type { UIAdaptations } from '@/features/agent/types';
+import { stopSpeaking } from '@/features/speech/speechService';
 import { storage } from '@/services/storage';
 import { useClarIATheme } from '@/theme/ThemeContext';
 
@@ -25,18 +26,41 @@ function createDeviceId(): string {
   return `tablet-${Date.now().toString(36)}-${random}`;
 }
 
+function computeVoiceCompanionActive(
+  student: StudentResponse | null,
+  adaptations: UIAdaptations | null
+): boolean {
+  if (!student) return false;
+  if (adaptations?.auto_read_aloud) return true;
+  if (student.preferences.includes('ouvir') || student.preferences.includes('falar')) {
+    return true;
+  }
+  return student.difficulties.some((d) => {
+    const lower = d.toLowerCase();
+    return (
+      lower.includes('áudio') ||
+      lower.includes('baixa visão') ||
+      lower.includes('não alfabetiz')
+    );
+  });
+}
+
 interface StudentSessionContextValue {
   deviceId: string | null;
   classrooms: PublicClassroomSummary[];
   selectedClassroomId: string | null;
   tabletStatus: TabletStatusResponse | null;
   adaptations: UIAdaptations | null;
+  isVoiceCompanionActive: boolean;
   isLoading: boolean;
   error: string | null;
   initializeTablet: (preferredClassroomId?: string) => Promise<void>;
   selectClassroom: (classroomId: string) => Promise<void>;
   refreshStatus: () => Promise<TabletStatusResponse | null>;
   applyStudentUpdate: (student: StudentResponse, adaptations?: UIAdaptations | null) => void;
+  hasNarratedScreen: (screenKey: string) => boolean;
+  markScreenNarrated: (screenKey: string) => void;
+  unlinkSelf: () => Promise<void>;
   clearTabletSession: () => void;
 }
 
@@ -53,6 +77,25 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   const [adaptations, setAdaptations] = useState<UIAdaptations | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Memória de telas já orientadas por voz na sessão atual (evita repetir boas-vindas ao voltar)
+  const narratedScreensRef = useRef<Set<string>>(new Set());
+  const activeStudentIdRef = useRef<string | null>(null);
+
+  const resetNarrationMemoryIfNeeded = useCallback((nextStudentId: string | null) => {
+    if (activeStudentIdRef.current !== nextStudentId) {
+      activeStudentIdRef.current = nextStudentId;
+      narratedScreensRef.current.clear();
+    }
+  }, []);
+
+  const hasNarratedScreen = useCallback((screenKey: string): boolean => {
+    return narratedScreensRef.current.has(screenKey);
+  }, []);
+
+  const markScreenNarrated = useCallback((screenKey: string): void => {
+    narratedScreensRef.current.add(screenKey);
+  }, []);
 
   const syncAdaptiveTheme = useCallback(
     (student: StudentResponse | null, agentAdaptations?: UIAdaptations | null) => {
@@ -118,6 +161,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         setSelectedClassroomId(validClassroom.id);
 
         const status = await accessApi.registerTablet(resolvedDeviceId, validClassroom.id);
+        resetNarrationMemoryIfNeeded(status.student?.id ?? null);
         setTabletStatus(status);
         syncAdaptiveTheme(status.student, null);
       } catch (err) {
@@ -130,7 +174,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         setIsLoading(false);
       }
     },
-    [ensureDeviceId, syncAdaptiveTheme]
+    [ensureDeviceId, resetNarrationMemoryIfNeeded, syncAdaptiveTheme]
   );
 
   const selectClassroom = useCallback(
@@ -142,6 +186,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         await storage.setItem(CLASSROOM_ID_KEY, classroomId);
         setSelectedClassroomId(classroomId);
         const status = await accessApi.registerTablet(resolvedDeviceId, classroomId);
+        resetNarrationMemoryIfNeeded(status.student?.id ?? null);
         setTabletStatus(status);
         setAdaptations(null);
         syncAdaptiveTheme(status.student, null);
@@ -153,7 +198,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         setIsLoading(false);
       }
     },
-    [ensureDeviceId, syncAdaptiveTheme]
+    [ensureDeviceId, resetNarrationMemoryIfNeeded, syncAdaptiveTheme]
   );
 
   const currentPairingId = tabletStatus?.pairing_id ?? null;
@@ -162,9 +207,10 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
     if (!currentPairingId) return null;
     try {
       const fresh = await accessApi.getTabletStatus(currentPairingId);
+      resetNarrationMemoryIfNeeded(fresh.student?.id ?? null);
       setTabletStatus(fresh);
       setError(null);
-      if (fresh.status === 'waiting') {
+      if (fresh.status !== 'paired') {
         setAdaptations(null);
         resetAdaptive();
       } else if (fresh.student) {
@@ -177,31 +223,56 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       setError(message);
       return null;
     }
-  }, [adaptations, currentPairingId, resetAdaptive, syncAdaptiveTheme]);
+  }, [
+    adaptations,
+    currentPairingId,
+    resetAdaptive,
+    resetNarrationMemoryIfNeeded,
+    syncAdaptiveTheme,
+  ]);
 
   const applyStudentUpdate = useCallback(
     (student: StudentResponse, nextAdaptations?: UIAdaptations | null) => {
+      resetNarrationMemoryIfNeeded(student.id);
       setTabletStatus((prev) => (prev ? { ...prev, student } : prev));
       if (nextAdaptations !== undefined) {
         setAdaptations(nextAdaptations);
       }
       syncAdaptiveTheme(student, nextAdaptations ?? adaptations);
     },
-    [adaptations, syncAdaptiveTheme]
+    [adaptations, resetNarrationMemoryIfNeeded, syncAdaptiveTheme]
   );
 
   const clearTabletSession = useCallback(() => {
+    resetNarrationMemoryIfNeeded(null);
     setTabletStatus(null);
     setAdaptations(null);
     setError(null);
     resetAdaptive();
-  }, [resetAdaptive]);
+  }, [resetAdaptive, resetNarrationMemoryIfNeeded]);
+
+  const unlinkSelf = useCallback(async () => {
+    await stopSpeaking();
+    if (currentPairingId) {
+      try {
+        await accessApi.releaseTablet(currentPairingId);
+      } catch {
+        // Segue limpando localmente mesmo se houver oscilação momentânea de rede
+      }
+    }
+    clearTabletSession();
+  }, [clearTabletSession, currentPairingId]);
 
   useEffect(() => {
     if (tabletStatus?.student) {
       syncAdaptiveTheme(tabletStatus.student, adaptations);
     }
   }, [adaptations, syncAdaptiveTheme, tabletStatus?.student]);
+
+  const isVoiceCompanionActive = useMemo(
+    () => computeVoiceCompanionActive(tabletStatus?.student ?? null, adaptations),
+    [adaptations, tabletStatus?.student]
+  );
 
   const value = useMemo<StudentSessionContextValue>(
     () => ({
@@ -210,12 +281,16 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       selectedClassroomId,
       tabletStatus,
       adaptations,
+      isVoiceCompanionActive,
       isLoading,
       error,
       initializeTablet,
       selectClassroom,
       refreshStatus,
       applyStudentUpdate,
+      hasNarratedScreen,
+      markScreenNarrated,
+      unlinkSelf,
       clearTabletSession,
     }),
     [
@@ -225,12 +300,16 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       clearTabletSession,
       deviceId,
       error,
+      hasNarratedScreen,
       initializeTablet,
       isLoading,
+      isVoiceCompanionActive,
+      markScreenNarrated,
       refreshStatus,
       selectClassroom,
       selectedClassroomId,
       tabletStatus,
+      unlinkSelf,
     ]
   );
 

@@ -1,8 +1,8 @@
 import { router } from 'expo-router';
-import { ArrowRight, Check, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, LogOut, Volume2 } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Badge } from '@/components/ui/Badge';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
@@ -15,15 +15,25 @@ const POLL_INTERVAL_MS = 3500;
 
 export default function StudentWelcomeScreen() {
   const { displayFont, bodyFont, scaleFont } = useClarIATheme();
-  const { tabletStatus, refreshStatus } = useStudentSession();
-  const [caption, setCaption] = useState<string | null>(null);
-  const greetedStudentRef = useRef<string | null>(null);
+  const {
+    tabletStatus,
+    isVoiceCompanionActive,
+    refreshStatus,
+    hasNarratedScreen,
+    markScreenNarrated,
+    unlinkSelf,
+  } = useStudentSession();
+
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [unlinkSheetOpen, setUnlinkSheetOpen] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
 
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
   const studentName = student?.preferred_name ?? null;
+  const isCalibrated = Boolean(student?.calibrated);
 
-  // Se o professor desvincular o aluno, volta automaticamente para a tela de espera com novo número
+  // Se o professor desvincular o aluno, volta automaticamente para a tela de espera
   useEffect(() => {
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
       void stopSpeaking();
@@ -31,18 +41,34 @@ export default function StudentWelcomeScreen() {
     }
   }, [studentId, tabletStatus]);
 
-  // Saudação nominal dispara uma única vez por aluno (não é interrompida pelo polling)
+  // Saudação nominal dispara uma única vez na sessão (nunca repete ao voltar para esta tela)
   useEffect(() => {
     if (!studentId || !studentName) return;
-    if (greetedStudentRef.current !== studentId) {
-      greetedStudentRef.current = studentId;
-      const greeting = `Olá, ${studentName}! Tudo pronto para começarmos.`;
-      setCaption(greeting);
-      void speakPtBr(greeting, { studentId });
-    }
-  }, [studentId, studentName]);
+    if (hasNarratedScreen('welcome')) return;
 
-  // Cancela áudio somente ao sair desta tela
+    markScreenNarrated('welcome');
+    const actionHint = isVoiceCompanionActive
+      ? isCalibrated
+        ? ' Toque em continuar estudos quando quiser.'
+        : ' Toque em começar para deixarmos tudo do seu jeito.'
+      : '';
+    const greeting = `Olá, ${studentName}! Tudo pronto para começarmos.${actionHint}`;
+
+    void speakPtBr(greeting, {
+      studentId,
+      onStart: () => setIsSpeaking(true),
+      onDone: () => setIsSpeaking(false),
+    });
+  }, [
+    hasNarratedScreen,
+    isCalibrated,
+    isVoiceCompanionActive,
+    markScreenNarrated,
+    studentId,
+    studentName,
+  ]);
+
+  // Cancela áudio somente ao desmontar esta tela
   useEffect(() => {
     return () => {
       void stopSpeaking();
@@ -62,8 +88,11 @@ export default function StudentWelcomeScreen() {
 
   const handleReplay = () => {
     const greeting = `Olá, ${student.preferred_name}! Tudo pronto para começarmos.`;
-    setCaption(greeting);
-    void speakPtBr(greeting, { studentId: student.id });
+    void speakPtBr(greeting, {
+      studentId: student.id,
+      onStart: () => setIsSpeaking(true),
+      onDone: () => setIsSpeaking(false),
+    });
   };
 
   const handleContinue = () => {
@@ -75,41 +104,43 @@ export default function StudentWelcomeScreen() {
     }
   };
 
+  const handleConfirmUnlink = async () => {
+    setUnlinking(true);
+    try {
+      await unlinkSelf();
+      setUnlinkSheetOpen(false);
+      router.replace('/student');
+    } finally {
+      setUnlinking(false);
+    }
+  };
+
   return (
     <ScreenContainer maxWidth={680}>
       <View style={styles.layout}>
-        {/* Cabeçalho */}
+        {/* Cabeçalho limpo sem tags redundantes */}
         <View style={styles.header}>
           <BrandWordmark size="md" />
-          <View style={styles.headerRight}>
-            <Badge label={`Tablet ${tabletStatus.code}`} tone="emerald" dot />
-            <Pressable
-              onPress={handleReplay}
-              accessibilityRole="button"
-              accessibilityLabel="Ouvir a saudação novamente"
-              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-            >
-              <Volume2 size={22} color={colors.textPrimary} />
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={handleReplay}
+            accessibilityRole="button"
+            accessibilityLabel="Ouvir a saudação novamente"
+            accessibilityState={{ selected: isSpeaking }}
+            style={({ pressed }) => [
+              styles.iconBtn,
+              isSpeaking && styles.iconBtnActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Volume2
+              size={22}
+              color={isSpeaking ? colors.accentInk : colors.textPrimary}
+            />
+          </Pressable>
         </View>
 
         {/* Acolhimento nominal */}
         <View style={styles.center}>
-          {student.calibrated ? (
-            <View style={styles.adaptedPill}>
-              <Check size={15} color={colors.statusEmeraldText} />
-              <Text
-                style={[
-                  styles.adaptedPillText,
-                  { fontFamily: bodyFont('semibold'), fontSize: scaleFont(13) },
-                ]}
-              >
-                Perfil adaptado aplicado
-              </Text>
-            </View>
-          ) : null}
-
           <Text
             style={[
               styles.heading,
@@ -146,21 +177,49 @@ export default function StudentWelcomeScreen() {
           />
         </View>
 
-        {/* Legenda acessível */}
+        {/* Rodapé discreto para o aluno encerrar sua conta / número */}
         <View style={styles.footer}>
-          {caption ? (
+          <Pressable
+            onPress={() => setUnlinkSheetOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Sair da conta e encerrar este número"
+            style={({ pressed }) => [styles.unlinkLink, pressed && styles.pressed]}
+          >
+            <LogOut size={16} color={colors.textSecondary} />
             <Text
-              accessibilityLiveRegion="polite"
               style={[
-                styles.caption,
-                { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
+                styles.unlinkText,
+                { fontFamily: bodyFont('medium'), fontSize: scaleFont(14) },
               ]}
             >
-              “{caption}”
+              Sair da conta
             </Text>
-          ) : null}
+          </Pressable>
         </View>
       </View>
+
+      <BottomSheet
+        visible={unlinkSheetOpen}
+        title="Sair da sua conta?"
+        subtitle="O número atual será encerrado e este tablet ficará livre para o próximo acesso."
+        onClose={() => setUnlinkSheetOpen(false)}
+      >
+        <Button
+          label="Sim, desvincular conta"
+          variant="amber"
+          size="student"
+          loading={unlinking}
+          onPress={() => void handleConfirmUnlink()}
+          fullWidth
+        />
+        <Button
+          label="Continuar na aula"
+          variant="surface"
+          size="student"
+          onPress={() => setUnlinkSheetOpen(false)}
+          fullWidth
+        />
+      </BottomSheet>
     </ScreenContainer>
   );
 }
@@ -178,20 +237,19 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     minHeight: 56,
   },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
   iconBtn: {
     width: touchTargets.student,
     height: touchTargets.student,
     borderRadius: radii.md,
     backgroundColor: colors.bgSurface,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.borderMedium,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconBtnActive: {
+    backgroundColor: colors.accentCyan,
+    borderColor: colors.textPrimary,
   },
   center: {
     flex: 1,
@@ -199,20 +257,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.lg,
     paddingHorizontal: spacing.sm,
-  },
-  adaptedPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-    backgroundColor: colors.statusEmeraldSoft,
-    borderWidth: 1,
-    borderColor: colors.statusEmeraldBorder,
-  },
-  adaptedPillText: {
-    color: colors.statusEmeraldText,
   },
   heading: {
     color: colors.textPrimary,
@@ -231,14 +275,19 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
   },
   footer: {
-    minHeight: 36,
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingBottom: spacing.xs,
   },
-  caption: {
+  unlinkLink: {
+    minHeight: touchTargets.teacher,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  unlinkText: {
     color: colors.textSecondary,
-    textAlign: 'center',
-    maxWidth: 440,
   },
   pressed: {
     opacity: 0.82,
