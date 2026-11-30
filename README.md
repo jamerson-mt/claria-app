@@ -95,7 +95,36 @@ npm run web      # ou npm run android / npm run ios / npm start
 
 > Ao testar em celular ou tablet físico via Expo Go, você pode apontar a URL do backend no `.env` (`EXPO_PUBLIC_API_URL=http://<SEU_IP_LOCAL>:8000`) ou diretamente pelo botão discreto **Servidor** na tela inicial do app.
 
-### 3. Verificações de Qualidade
+### 3. Rodar tudo com Docker (Teste Rápido da Equipe)
+
+Com as pastas `claria-app` e `claria-backend` lado a lado e o Docker Desktop aberto:
+
+```bash
+cd claria-app
+docker compose up --build
+```
+
+- **Aplicativo ClarIA (Web):** `http://localhost:8080` (com proxy interno para o backend, sem CORS e sem configurar IP).
+- **API / Documentação Swagger:** `http://localhost:8000/docs` e `http://localhost:8000/health`.
+- **Modo IA completa (opcional):** preencha `GEMINI_API_KEY` e `ELEVENLABS_API_KEY` em `../claria-backend/.env` antes de subir. Sem `.env`, o sistema sobe normalmente em modo demonstração/híbrido com Whisper local.
+- **Dica para testar pareamento na equipe:** abra `http://localhost:8080` em uma aba normal como **Professor** (`professora@claria.edu.br` / `claria123`) e em uma janela anônima como **Aluno**.
+
+### 4. Gerar Build de Produção
+
+**Build Web estático (`dist/`):**
+```bash
+npm run build:web
+```
+
+**Build Android (`.apk` instalável via Expo EAS):**
+```bash
+npx eas-cli login
+npx eas-cli build -p android --profile preview
+```
+
+> No app instalado em celular/tablet, caso o backend esteja em Docker no PC da rede local, basta abrir **Ajustes** na tela inicial do app e informar `http://<IP_DO_PC>:8000`.
+
+### 5. Verificações de Qualidade
 
 ```bash
 npm run typecheck

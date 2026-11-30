@@ -1,0 +1,49 @@
+name: claria
+
+services:
+  backend:
+    build:
+      context: ${CLARIA_BACKEND_DIR:-../claria-backend}
+      dockerfile: Dockerfile
+    container_name: claria-backend
+    env_file:
+      - path: ${CLARIA_BACKEND_DIR:-../claria-backend}/.env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: sqlite+aiosqlite:////app/data/claria.db
+      TTS_CACHE_DIR: /app/.cache/audio
+      HF_HOME: /home/claria/.cache/huggingface
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+    ports:
+      - "${CLARIA_API_PORT:-8000}:8000"
+    volumes:
+      - claria_db_data:/app/data
+      - claria_tts_cache:/app/.cache/audio
+      - claria_whisper_cache:/home/claria/.cache/huggingface
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 4
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        EXPO_PUBLIC_API_URL: ${CLARIA_WEB_API_URL:-same-origin}
+    container_name: claria-app
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${CLARIA_APP_PORT:-8080}:80"
+    restart: unless-stopped
+
+volumes:
+  claria_db_data:
+  claria_tts_cache:
+  claria_whisper_cache:

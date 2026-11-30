@@ -46,9 +46,20 @@ export function detectDevMachineHost(): string | null {
   return null;
 }
 
+function resolveWebOrigin(): string | null {
+  if (Platform.OS !== 'web') return null;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin.replace(/\/+$/, '');
+  }
+  return null;
+}
+
 export function normalizeApiUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
+  if (trimmed === '/' || trimmed.toLowerCase() === 'same-origin') {
+    return resolveWebOrigin() ?? '';
+  }
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
@@ -65,6 +76,9 @@ function replaceLoopbackIfNative(url: string): string {
 export function resolveDefaultApiUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (envUrl) {
+    if (envUrl === '/' || envUrl.toLowerCase() === 'same-origin') {
+      return resolveWebOrigin() ?? 'http://localhost:8000';
+    }
     return replaceLoopbackIfNative(normalizeApiUrl(envUrl));
   }
 
