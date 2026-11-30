@@ -1,132 +1,231 @@
-# ClarIA App (`claria-app`)
+# ClarIA — Guia Passo a Passo para a Equipe
 
-Aplicativo oficial da plataforma educacional adaptativa **ClarIA**, desenvolvido com **React Native**, **Expo (SDK 58)**, **Expo Router** e **TypeScript**, com design **minimalista editorial** e **acessibilidade nativa WCAG 2.2 AAA (>= 7:1)**.
+Plataforma educacional adaptativa voltada à **EJA**, com interface minimalista de alto contraste (**WCAG 2.2 AAA**), modos claro/escuro, pareamento de tablets em tempo real e assistente por voz (**ClarIA**).
 
-Integrado diretamente ao **`claria-backend`** (FastAPI) nos módulos `access` (gestão escolar, turmas, matrículas e pareamento em tempo real) e `agent` (calibragem inicial, ciclo MAPE-K e síntese de voz).
-
----
-
-## Fluxos Implementados
-
-### 1. Tela Inicial (`src/app/index.tsx`)
-Entrada limpa e direta para escolha do papel do dispositivo:
-- **Sou Aluno (Tablet da Sala)**: entrada sem login, alvos táteis >= 56–64px.
-- **Sou Professor (Celular / Uma Mão)**: acesso autenticado às turmas em que o docente foi incluído.
-- **Gestão Escolar (Administrador — MVP)**: acesso discreto no rodapé para gestão da escola.
-
-### 2. Acesso do Aluno — Tablet Compartilhado (`src/app/student/`)
-- **Espera e Pareamento (`index.tsx`)**: registra o dispositivo na turma via `POST /api/v1/access/tablets/register`, exibe o código de 2 dígitos em destaque editorial, oferece leitura em voz alta (*"Ouvir meu número"*) e acompanha em tempo real a liberação pelo professor.
-- **Acolhimento Nominal (`welcome.tsx`)**: ao ser liberado, saúda o estudante pelo nome preferido em texto e voz.
-- **Calibragem Inicial (`calibration.tsx`)**: permite escolher preferências (*Ouvir*, *Ler Maior*, *Falar*) com ajuste imediato de tipografia/contraste e sincronização com `POST /api/v1/agent/calibrate` e `POST /api/v1/access/students/{id}/calibration`.
-- **Sessão Pronta (`session.tsx`)**: exibe o perfil adaptado ativo e prepara o hub para os módulos pedagógicos.
-
-### 3. Acesso do Professor (`src/app/teacher/`)
-- **Login (`login.tsx`)**: autenticação por e-mail/senha (`POST /api/v1/access/auth/login`).
-- **Minhas Turmas (`classes.tsx`)**: lista apenas as turmas atribuídas ao professor pela gestão escolar, com indicadores ao vivo de presença e tablets aguardando.
-- **Chamada ao Vivo e Dificuldades (`class/[id].tsx`)**: pareamento em 2 toques (código do tablet → aluno), desvínculo com rotação automática de código e **Bottom Sheet de Sinais IA / Dificuldades** (`PATCH /api/v1/access/classrooms/{id}/students/{id}/difficulties`).
-
-### 4. Gestão Escolar — MVP (`src/app/admin/`)
-- **Login (`login.tsx`)** e **Painel da Escola (`index.tsx`)**: visão consolidada de turmas, matrículas e corpo docente, permitindo criar turmas, cadastrar professores, vincular professores a turmas e matricular alunos com sinais iniciais.
+Este guia explica, do zero, como subir o **App + Backend** usando **Docker** e testar todos os fluxos em poucos minutos.
 
 ---
 
-## Arquitetura e Padrão de Pastas
+## 1. Pré-requisitos
+
+Você precisa apenas de:
+
+1. **Docker Desktop** instalado e aberto ([baixar Docker Desktop](https://www.docker.com/products/docker-desktop/)).
+2. As duas pastas do projeto **lado a lado** dentro da mesma pasta raiz:
 
 ```text
-claria-app/
-├── app.json
-├── package.json
-├── tsconfig.json
-├── .env.example
-├── assets/
-└── src/
-    ├── app/                      # Rotas (Expo Router — file-based)
-    │   ├── _layout.tsx           # Fontes, SafeArea, ThemeProvider, AuthProvider, StudentSessionProvider
-    │   ├── index.tsx             # Tela inicial de seleção de acesso
-    │   ├── student/              # Fluxo do Tablet do Aluno
-    │   ├── teacher/              # Fluxo do Professor (Login, Turmas, Chamada ao Vivo)
-    │   └── admin/                # MVP da Gestão Escolar
-    ├── components/
-    │   ├── ui/                   # Design System ClarIA (Button, Card, Badge, Input, BottomSheet, PulseDot...)
-    │   └── feedback/             # ConnectionBanner com configuração rápida da URL do servidor
-    ├── features/
-    │   ├── access/               # Tipos e cliente HTTP do módulo Access (/api/v1/access/*)
-    │   ├── agent/                # Tipos e cliente HTTP do módulo Agent (/api/v1/agent/*)
-    │   ├── auth/                 # Contexto de sessão autenticada (Bearer token)
-    │   ├── student/              # Contexto do tablet compartilhado e utilitários PT-BR
-    │   └── speech/               # Engine unificada de voz (áudio neural do backend + fallback expo-speech PT-BR)
-    ├── services/                 # apiClient, storage cross-platform e resolução da URL do backend
-    └── theme/                    # Tokens WCAG 2.2 AAA e ThemeContext adaptativo
+projetos/
+├── claria-app/       <-- aplicativo (React Native / Expo Web + Docker Compose)
+└── claria-backend/   <-- servidor (FastAPI + SQLite + Whisper + Gemini + ElevenLabs)
 ```
+
+> **Dica:** antes de rodar os comandos, confirme que o ícone do **Docker Desktop** está verde/ativo na barra do sistema.
 
 ---
 
-## Padrões de Design (WCAG 2.2 AAA)
+## 2. (Opcional) Configurar chaves de IA no Backend
 
-- **Superfícies:** `#050B14` (canvas) e `#0F172A` (cartões), com bordas sutis `rgba(255,255,255,0.08)`.
-- **Contraste >= 7:1:** texto primário `#FFFFFF`, secundário `#94A3B8` / `#A6B6CB`.
-- **Zero vermelho punitivo:** atenção e validação utilizam âmbar acolhedor (`#F59E0B` / `#FBBF24`); confirmação e presença utilizam esmeralda (`#10B981` / `#34D399`); ação principal em ciano (`#22D3EE`).
-- **Tipografia:** `Plus Jakarta Sans` (títulos), `Inter` (corpo) e `Atkinson Hyperlegible` (modo adaptado/ampliado).
-- **Alvos táteis:** >= 56px (64px CTA) para o aluno e >= 48px para professor e gestão.
+A ClarIA funciona **mesmo sem nenhuma chave de API** (usando modo demonstração + reconhecimento de voz Whisper local).
+
+Se quiser testar com a **IA completa** (respostas e comandos inteligentes do **Gemini** + voz neural **Layla** da **ElevenLabs**):
+
+1. Entre na pasta `claria-backend/`.
+2. Copie o arquivo `.env.example` e renomeie a cópia para `.env`:
+   - **Windows (PowerShell):**
+     ```powershell
+     Copy-Item ..\claria-backend\.env.example ..\claria-backend\.env
+     ```
+   - **Linux / macOS:**
+     ```bash
+     cp ../claria-backend/.env.example ../claria-backend/.env
+     ```
+3. Abra `claria-backend/.env` e preencha as chaves desejadas:
+   ```env
+   GEMINI_API_KEY=sua_chave_do_google_ai_studio
+   ELEVENLABS_API_KEY=sua_chave_da_elevenlabs
+   ```
+   > Não compartilhe seu arquivo `.env` no Git — ele já está ignorado automaticamente tanto no `.gitignore` quanto no `.dockerignore`.
 
 ---
 
-## Como Executar
+## 3. Subir a ClarIA com Docker (1 comando)
 
-### 1. Subir o `claria-backend`
-
-```bash
-cd ../claria-backend
-uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Na primeira inicialização, o backend cria automaticamente o banco local com contas de desenvolvimento:
-- **Gestão Escolar (Admin):** `gestor@claria.edu.br` / `claria123`
-- **Professora (Turmas A e B):** `professora@claria.edu.br` / `claria123`
-- **Professor (Turma B):** `professor@claria.edu.br` / `claria123`
-
-### 2. Subir o `claria-app`
+Abra o terminal dentro da pasta **`claria-app`** e execute:
 
 ```bash
-npm install
-cp .env.example .env
-npm run web      # ou npm run android / npm run ios / npm start
-```
-
-> Ao testar em celular ou tablet físico via Expo Go, você pode apontar a URL do backend no `.env` (`EXPO_PUBLIC_API_URL=http://<SEU_IP_LOCAL>:8000`) ou diretamente pelo botão discreto **Servidor** na tela inicial do app.
-
-### 3. Rodar tudo com Docker (Teste Rápido da Equipe)
-
-Com as pastas `claria-app` e `claria-backend` lado a lado e o Docker Desktop aberto:
-
-```bash
-cd claria-app
 docker compose up --build
 ```
 
-- **Aplicativo ClarIA (Web):** `http://localhost:8080` (com proxy interno para o backend, sem CORS e sem configurar IP).
-- **API / Documentação Swagger:** `http://localhost:8000/docs` e `http://localhost:8000/health`.
-- **Modo IA completa (opcional):** preencha `GEMINI_API_KEY` e `ELEVENLABS_API_KEY` em `../claria-backend/.env` antes de subir. Sem `.env`, o sistema sobe normalmente em modo demonstração/híbrido com Whisper local.
-- **Dica para testar pareamento na equipe:** abra `http://localhost:8080` em uma aba normal como **Professor** (`professora@claria.edu.br` / `claria123`) e em uma janela anônima como **Aluno**.
+Na primeira execução, o Docker vai:
+1. Montar a imagem do **Backend** (`claria-backend`) com Python 3.12, FastAPI e Faster-Whisper.
+2. Gerar o build de produção web do **App** (`claria-app`) e publicá-lo no Nginx com proxy reverso automático para a API.
+3. Criar o banco SQLite com **escola, turmas, professores e alunos de demonstração**.
 
-### 4. Gerar Build de Produção
+Quando aparecer nos logs que os serviços estão prontos, acesse no navegador:
 
-**Build Web estático (`dist/`):**
+| Serviço | Endereço | Para que serve |
+| --- | --- | --- |
+| **Aplicativo ClarIA** | `http://localhost:8080` | Tela principal (Aluno, Professor e Gestão Escolar) |
+| **Status da API / IA** | `http://localhost:8000/health` | Confirma quais adapters estão ativos (`gemini`, `elevenlabs`, `faster-whisper` ou `mock`) |
+| **Documentação Swagger** | `http://localhost:8000/docs` | Endpoints interativos do backend |
+
+> **Por que abrir em `localhost:8080`?** O navegador libera o uso do **microfone** automaticamente em `http://localhost:8080` e o Nginx já encaminha `/api/*` para o backend sem erro de CORS e sem precisar digitar IP.
+
+---
+
+## 4. Contas prontas para teste
+
+O banco já nasce populado automaticamente com os seguintes acessos:
+
+| Perfil | E-mail | Senha | O que vê |
+| --- | --- | --- | --- |
+| **Professora** | `professora@claria.edu.br` | `claria123` | Turmas A e B + chamada/pareamento ao vivo |
+| **Professor** | `professor@claria.edu.br` | `claria123` | Turma B |
+| **Gestão Escolar (Admin)** | `gestor@claria.edu.br` | `claria123` | Painel de turmas, matrículas e professores |
+| **Aluno** | *Sem login* | *Sem senha* | Entra direto por pareamento de 2 dígitos com o professor |
+
+---
+
+## 5. Roteiro passo a passo para testar tudo
+
+### Teste A — Tela inicial, tema e voz de entrada
+1. Acesse `http://localhost:8080`.
+2. Clique em **Ouvir** no canto superior esquerdo para testar a narração guiada com destaque em tempo real nos cartões.
+3. Clique em **Ajustes** no canto superior direito e alterne entre **Tema Escuro** e **Tema Claro**.
+
+### Teste B — Pareamento de Aluno + Professor em tempo real
+Para simular os dois dispositivos no mesmo computador:
+
+1. **Janela 1 (aba normal):** abra `http://localhost:8080`, clique em **Sou Professor**, faça login com `professora@claria.edu.br` / `claria123` e abra a **EJA — Turma A (Noite)**.
+2. **Janela 2 (janela anônima):** abra `http://localhost:8080` e clique em **Sou Aluno**.
+   - Vai aparecer um **número grande de 2 dígitos** aguardando liberação.
+   - Toque no número ou em **Ouvir meu número** para escutá-lo em voz alta.
+3. Volte para a **Janela 1 (Professor)**:
+   - O número do tablet aparecerá automaticamente em **Tablets aguardando na sala**.
+   - Clique no número do tablet e depois clique em um aluno (ex.: **Dona Maria** ou **Seu José**).
+4. Volte para a **Janela 2 (Aluno)**:
+   - A tela avança sozinha para o acolhimento/aula do aluno.
+   - Experimente **recarregar a página (F5)**: como o aluno já está pareado, o app pula a tela inicial e retoma direto a sessão!
+
+### Teste C — Assistente por voz, microfone flutuante e ajustes automáticos
+Na janela do **Aluno**:
+1. Na tela de **Ajustes / Calibragem**, ative **Ouvir a ClarIA** e **Falar com a ClarIA** (ou teste desativar **Ouvir** para confirmar o modo silencioso estrito).
+2. Ao ativar **Falar com a ClarIA**, o botão flutuante do fone/microfone aparece sobre todas as telas do aluno.
+3. Autorize o microfone no navegador e fale comandos naturais, por exemplo:
+   - *"Aumenta a letra"* ou *"Quero ler maior"*
+   - *"Muda para o tema claro"* / *"Volta para o tema escuro"*
+   - *"Desativa o ouvir"* *(a ClarIA navega até Ajustes, altera a opção automaticamente e salva)*
+   - *"Abrir ajustes"* / *"Voltar para o início"*
+4. Ao parar de falar por ~1 segundo, o microfone conclui e envia a frase automaticamente (e entra em repouso após alguns segundos de silêncio para economizar bateria).
+
+### Teste D — Gestão Escolar (Admin)
+1. Em uma aba deslogada, clique em **Gestão escolar** no rodapé da tela inicial.
+2. Entre com `gestor@claria.edu.br` / `claria123`.
+3. Teste criar uma nova turma, cadastrar um professor ou matricular um aluno com sinais de dificuldade.
+
+---
+
+## 6. Comandos úteis do Docker
+
+Todos executados dentro de `claria-app/`:
+
 ```bash
-npm run build:web
+# Subir em segundo plano (libera o terminal)
+docker compose up -d --build
+
+# Acompanhar logs em tempo real
+docker compose logs -f
+
+# Parar os containers (mantém o banco e os caches salvos)
+docker compose down
+
+# Parar e ZERAR completamente o banco de dados (recria os dados de demonstração)
+docker compose down -v
+docker compose up --build
 ```
 
-**Build Android (`.apk` instalável via Expo EAS):**
+### Personalizar portas ou caminho do backend (opcional)
+Se a porta `8080` ou `8000` já estiver em uso na sua máquina:
+
+```powershell
+# PowerShell
+$env:CLARIA_APP_PORT=3000; $env:CLARIA_API_PORT=8001; docker compose up --build
+```
+
 ```bash
+# Linux / macOS
+CLARIA_APP_PORT=3000 CLARIA_API_PORT=8001 docker compose up --build
+```
+
+---
+
+## 7. Testar no celular ou gerar APK Android
+
+### Opção 1 — Testar no celular via Expo Go (rápido na mesma rede Wi-Fi)
+1. Deixe o backend rodando (via Docker na porta `8000` ou local).
+2. Descubra o IP do seu PC na rede Wi-Fi (`ipconfig` no Windows / `ifconfig` no Mac/Linux).
+3. Na pasta `claria-app`, rode:
+   ```bash
+   npm install
+   npm start
+   ```
+4. Escaneie o QR Code no aplicativo **Expo Go**.
+5. Se precisar apontar o servidor manualmente, toque em **Ajustes** na tela inicial do app e digite `http://<IP_DO_PC>:8000` → **Testar** → **Salvar endereço**.
+
+### Opção 2 — Gerar `.apk` instalável para Android (Expo EAS Build)
+O perfil `preview` já está pronto em `eas.json` para gerar um `.apk` instalável sem precisar instalar Android Studio:
+
+```bash
+cd claria-app
 npx eas-cli login
 npx eas-cli build -p android --profile preview
 ```
 
-> No app instalado em celular/tablet, caso o backend esteja em Docker no PC da rede local, basta abrir **Ajustes** na tela inicial do app e informar `http://<IP_DO_PC>:8000`.
+Ao final, o Expo fornece um link/QR Code direto para baixar e instalar o `.apk` nos celulares/tablets da equipe.
 
-### 5. Verificações de Qualidade
-
+### Opção 3 — Gerar somente o build Web estático (`dist/`)
 ```bash
+cd claria-app
+npm install
+npm run build:web
+```
+
+---
+
+## 8. Rodar localmente sem Docker (Desenvolvimento)
+
+**Terminal 1 — Backend:**
+```bash
+cd claria-backend
+uv sync
+uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+**Terminal 2 — App:**
+```bash
+cd claria-app
+npm install
+cp .env.example .env
+npm run web   # ou npm start para Expo Go
+```
+
+**Verificações de qualidade:**
+```bash
+# No claria-app
 npm run typecheck
 npm run lint
+
+# No claria-backend
+uv run pytest
+uv run ruff check app tests
 ```
+
+---
+
+## 9. Solução de problemas comuns
+
+- **"Cannot connect to the Docker daemon" / erro ao rodar `docker compose`:** abra o **Docker Desktop**, aguarde ele iniciar completamente e execute o comando novamente.
+- **Primeira transcrição de voz demorou alguns segundos:** na primeira vez que alguém usa o microfone dentro do Docker, o `faster-whisper` baixa o modelo `base` (~145 MB) para o volume `claria_whisper_cache`. Nas próximas vezes, fica instantâneo.
+- **Microfone não funciona ao abrir pelo IP da rede (`http://192.168.x.x:8080`) no navegador:** navegadores bloqueiam microfone em HTTP fora de `localhost`. Use `http://localhost:8080` no PC ou teste via **Expo Go / APK** no celular (apontando para `http://<IP_DO_PC>:8000`).
+- **Erro de porta ocupada (`port is already allocated`):** troque as portas usando `CLARIA_APP_PORT` e `CLARIA_API_PORT` (ver seção 6).
+- **Quero ver qual IA está ativa:** abra `http://localhost:8000/health` no navegador e confira o campo `adapters`.
