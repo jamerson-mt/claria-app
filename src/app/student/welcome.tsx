@@ -6,13 +6,10 @@ import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
-import { VoiceAssistantBar } from '@/components/ui/VoiceAssistantBar';
 import type { AgentInteractionResponse, UIContext } from '@/features/agent/types';
 import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
-import {
-  useVoiceInteraction,
-  type VoiceActionOutcome,
-} from '@/features/speech/useVoiceInteraction';
+import { useStudentVoice } from '@/features/speech/StudentVoiceContext';
+import type { VoiceActionOutcome } from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
@@ -24,12 +21,17 @@ export default function StudentWelcomeScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const {
     tabletStatus,
-    isVoiceInputPreferred,
     refreshStatus,
     planAndRecordScreenEntry,
     getAgentDialogueMetadata,
     unlinkSelf,
   } = useStudentSession();
+  const {
+    registerScreen,
+    updateScreenRegistration,
+    scheduleAutoListen,
+    cancelListening,
+  } = useStudentVoice();
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [spotlight, setSpotlight] = useState<string | null>(null);
@@ -40,8 +42,6 @@ export default function StudentWelcomeScreen() {
   const studentId = student?.id ?? null;
 
   const planEntryRef = useRef(planAndRecordScreenEntry);
-  const autoListenRef = useRef<() => void>(() => {});
-  const cancelVoiceRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     planEntryRef.current = planAndRecordScreenEntry;
   }, [planAndRecordScreenEntry]);
@@ -53,55 +53,7 @@ export default function StudentWelcomeScreen() {
     }
   }, [studentId, tabletStatus]);
 
-  // Planeja orientação contextual sempre que a tela ganha foco (inclusive ao retornar via Voltar)
-  useFocusEffect(
-    useCallback(() => {
-      if (!studentId) return undefined;
-      let active = true;
-
-      void planEntryRef.current('welcome').then((plan) => {
-        if (!active) return;
-        if (!plan.shouldSpeak) {
-          autoListenRef.current();
-          return;
-        }
-        void speakPtBr(plan.text, {
-          studentId,
-          cues: plan.cues,
-          onStart: () => {
-            if (active) setIsSpeaking(true);
-          },
-          onHighlightChange: (target) => {
-            if (active) setSpotlight(target);
-          },
-          onDone: () => {
-            if (active) {
-              setIsSpeaking(false);
-              setSpotlight(null);
-              autoListenRef.current();
-            }
-          },
-        });
-      });
-
-      return () => {
-        active = false;
-        setIsSpeaking(false);
-        setSpotlight(null);
-        void cancelVoiceRef.current();
-        void stopSpeaking();
-      };
-    }, [studentId])
-  );
-
-  useEffect(() => {
-    const intervalId = setInterval(() => {
-      void refreshStatus();
-    }, POLL_INTERVAL_MS);
-    return () => clearInterval(intervalId);
-  }, [refreshStatus]);
-
-  const replayWelcome = () => {
+  const replayWelcome = useCallback(() => {
     if (!student) return;
     const ctaPhrase = student.calibrated ? 'continuar estudos' : 'começar';
     const greeting = `Olá, ${student.preferred_name}! Tudo pronto para começarmos. Toque em ${ctaPhrase} quando quiser.`;
@@ -119,84 +71,131 @@ export default function StudentWelcomeScreen() {
         setSpotlight(null);
       },
     });
-  };
+  }, [student]);
 
-  const voice = useVoiceInteraction({
-    studentId,
-    autoListenEnabled: isVoiceInputPreferred,
-    getUiContext: (): UIContext => ({
-      current_screen: 'student_welcome',
-      available_options: [
-        {
-          id: 'cta',
-          label: student?.calibrated ? 'continuar' : 'começar',
-          text: student?.calibrated ? 'Continuar estudos' : 'Começar',
+  const buildVoiceRegistration = useCallback(
+    () => ({
+      screenKey: 'welcome',
+      getUiContext: (): UIContext => ({
+        current_screen: 'student_welcome',
+        available_options: [
+          {
+            id: 'cta',
+            label: student?.calibrated ? 'continuar' : 'começar',
+            text: student?.calibrated ? 'Continuar estudos' : 'Começar',
+          },
+          { id: 'calibration', label: 'ajustes', text: 'Abrir ajustes de tela e voz' },
+          { id: 'theme-light', label: 'claro', text: 'Tema claro' },
+          { id: 'theme-dark', label: 'escuro', text: 'Tema escuro' },
+        ],
+        available_actions: [
+          'SELECT_OPTION',
+          'NAVIGATE',
+          'REPEAT_AUDIO',
+          'REQUEST_HINT',
+          'HIGHLIGHT_ELEMENT',
+          'EXIT_ACTIVITY',
+          'TOGGLE_MIC',
+        ],
+        extra: {
+          student_name: student?.preferred_name ?? '',
+          is_calibrated: Boolean(student?.calibrated),
+          dialogue_memory: getAgentDialogueMetadata(),
         },
-        { id: 'calibration', label: 'ajustes', text: 'Abrir ajustes de tela e voz' },
-        { id: 'theme-light', label: 'claro', text: 'Tema claro' },
-        { id: 'theme-dark', label: 'escuro', text: 'Tema escuro' },
-      ],
-      available_actions: [
-        'SELECT_OPTION',
-        'NAVIGATE',
-        'REPEAT_AUDIO',
-        'REQUEST_HINT',
-        'HIGHLIGHT_ELEMENT',
-        'EXIT_ACTIVITY',
-        'TOGGLE_MIC',
-      ],
-      extra: {
-        student_name: student?.preferred_name ?? '',
-        is_calibrated: Boolean(student?.calibrated),
-        dialogue_memory: getAgentDialogueMetadata(),
-      },
-    }),
-    onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
-      for (const action of response.frontend_actions) {
-        if (action.target_id === 'theme-light') {
-          setColorScheme('light');
-        } else if (action.target_id === 'theme-dark') {
-          setColorScheme('dark');
-        } else if (action.type === 'EXIT_ACTIVITY') {
-          setUnlinkSheetOpen(true);
-        } else if (action.type === 'REPEAT_AUDIO') {
-          replayWelcome();
-          return { skipDefaultSpeech: true };
-        } else if (action.type === 'NAVIGATE') {
-          const route = String(action.params?.route ?? '');
-          if (route === '/student/session' || route === '/student/calibration') {
-            setSpotlight('cta');
-            return {
-              willNavigate: true,
-              afterSpeechAction: () => {
-                setSpotlight(null);
-                router.push(route);
-              },
-            };
+      }),
+      onResponse: (response: AgentInteractionResponse): VoiceActionOutcome => {
+        for (const action of response.frontend_actions) {
+          if (action.target_id === 'theme-light') {
+            setColorScheme('light');
+          } else if (action.target_id === 'theme-dark') {
+            setColorScheme('dark');
+          } else if (action.type === 'EXIT_ACTIVITY') {
+            setUnlinkSheetOpen(true);
+          } else if (action.type === 'REPEAT_AUDIO') {
+            replayWelcome();
+            return { skipDefaultSpeech: true };
+          } else if (action.type === 'NAVIGATE') {
+            const route = String(action.params?.route ?? '');
+            if (route === '/student/session' || route === '/student/calibration') {
+              setSpotlight('cta');
+              return {
+                willNavigate: true,
+                afterSpeechAction: () => {
+                  setSpotlight(null);
+                  router.push(route);
+                },
+              };
+            }
           }
         }
-      }
-      return {};
-    },
-  });
+        return {};
+      },
+    }),
+    [getAgentDialogueMetadata, replayWelcome, setColorScheme, student]
+  );
 
-  const { cancelListening, scheduleAutoListen } = voice;
+  const registrationBuilderRef = useRef(buildVoiceRegistration);
   useEffect(() => {
-    autoListenRef.current = () => scheduleAutoListen(500);
-    cancelVoiceRef.current = cancelListening;
-  }, [cancelListening, scheduleAutoListen]);
+    registrationBuilderRef.current = buildVoiceRegistration;
+    updateScreenRegistration(buildVoiceRegistration());
+  }, [buildVoiceRegistration, updateScreenRegistration]);
+
+  // Registra no fone flutuante global e planeja orientação contextual ao focar a tela
+  useFocusEffect(
+    useCallback(() => {
+      if (!studentId) return undefined;
+      let active = true;
+      const unregister = registerScreen(registrationBuilderRef.current());
+
+      void planEntryRef.current('welcome').then((plan) => {
+        if (!active) return;
+        if (!plan.shouldSpeak) {
+          scheduleAutoListen(500);
+          return;
+        }
+        void speakPtBr(plan.text, {
+          studentId,
+          cues: plan.cues,
+          onStart: () => {
+            if (active) setIsSpeaking(true);
+          },
+          onHighlightChange: (target) => {
+            if (active) setSpotlight(target);
+          },
+          onDone: () => {
+            if (active) {
+              setIsSpeaking(false);
+              setSpotlight(null);
+              scheduleAutoListen(500);
+            }
+          },
+        });
+      });
+
+      return () => {
+        active = false;
+        setIsSpeaking(false);
+        setSpotlight(null);
+        unregister();
+        void stopSpeaking();
+      };
+    }, [registerScreen, scheduleAutoListen, studentId])
+  );
+
+  useEffect(() => {
+    const intervalId = setInterval(() => {
+      void refreshStatus();
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(intervalId);
+  }, [refreshStatus]);
 
   if (!student || !tabletStatus) {
     return null;
   }
 
-  const handleReplay = () => {
-    replayWelcome();
-  };
-
   const handleContinue = () => {
     void stopSpeaking();
-    void voice.cancelListening();
+    void cancelListening();
     if (student.calibrated) {
       router.push('/student/session');
     } else {
@@ -207,7 +206,7 @@ export default function StudentWelcomeScreen() {
   const handleConfirmUnlink = async () => {
     setUnlinking(true);
     try {
-      await voice.cancelListening();
+      await cancelListening();
       await unlinkSelf();
       setUnlinkSheetOpen(false);
       router.replace('/student');
@@ -222,7 +221,7 @@ export default function StudentWelcomeScreen() {
         <View style={styles.header}>
           <BrandWordmark size="md" />
           <Pressable
-            onPress={handleReplay}
+            onPress={replayWelcome}
             accessibilityRole="button"
             accessibilityLabel="Ouvir a saudação novamente"
             accessibilityState={{ selected: isSpeaking }}
@@ -292,17 +291,8 @@ export default function StudentWelcomeScreen() {
           />
         </View>
 
+        {/* Alinhado à esquerda com respiro inferior para nunca colidir com o fone flutuante */}
         <View style={styles.footer}>
-          <VoiceAssistantBar
-            phase={voice.phase}
-            audioLevel={voice.audioLevel}
-            durationSeconds={voice.durationSeconds}
-            statusText={voice.statusText}
-            emphasized={isVoiceInputPreferred}
-            onPressMain={() => void voice.toggleListening()}
-            onCancel={() => void voice.cancelListening()}
-          />
-
           <Pressable
             onPress={() => setUnlinkSheetOpen(true)}
             accessibilityRole="button"
@@ -423,13 +413,13 @@ const createStyles = (c: ColorPalette) =>
       transform: [{ scale: 1.02 }],
     },
     footer: {
-      alignItems: 'center',
-      gap: spacing.sm,
+      alignItems: 'flex-start',
       paddingBottom: spacing.xs,
+      paddingRight: 84,
     },
     unlinkLink: {
       minHeight: touchTargets.teacher,
-      paddingHorizontal: spacing.md,
+      paddingHorizontal: spacing.sm,
       borderRadius: radii.pill,
       flexDirection: 'row',
       alignItems: 'center',

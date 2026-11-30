@@ -79,6 +79,8 @@ export interface AgentInteractionResponse {
   interaction_id: string | null;
   input_modality: InputModality;
   transcript: string | null;
+  raw_transcript?: string | null;
+  corrected_transcript?: string | null;
   transcript_confidence: number | null;
   assistant_message: string;
   ui_adaptations: UIAdaptations;

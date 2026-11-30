@@ -23,6 +23,7 @@ export type VoiceInteractionPhase =
   | 'idle'
   | 'listening'
   | 'speech'
+  | 'ending'
   | 'processing'
   | 'speaking'
   | 'error';
@@ -54,8 +55,10 @@ export interface UseVoiceInteractionResult {
   durationSeconds: number;
   /** Indica se o aparelho está com detecção automática de fim de fala ativa. */
   autoDetectActive: boolean;
-  /** Última transcrição compreendida pelo Whisper. */
+  /** Última frase compreendida (já avaliada/corrigida pelo Gemini quando disponível). */
   lastTranscript: string | null;
+  /** Indica se o texto exibido recebeu correção ortográfica/semântica pela IA. */
+  transcriptWasCorrected: boolean;
   /** Mensagem curta e amigável de estado (ou aviso calmo de permissão/repouso). */
   statusText: string | null;
   /** Alterna: em repouso inicia escuta; falando conclui e envia; aguardando sem fala coloca em repouso. */
@@ -70,13 +73,14 @@ export interface UseVoiceInteractionResult {
   cancelListening: () => Promise<void>;
 }
 
-const VAD_POLL_INTERVAL_MS = 100;
-const AMBIENT_CALIBRATION_MS = 320;
+const VAD_POLL_INTERVAL_MS = 80;
+const AMBIENT_CALIBRATION_MS = 280;
 const ONSET_CONSECUTIVE_TICKS = 2;
-const NO_SPEECH_SLEEP_MS = 5_500;
-const SILENCE_AFTER_SPEECH_MS = 1_350;
-const MIN_SPEECH_MS = 320;
-const MIN_MANUAL_RECORDING_MS = 350;
+const ENDING_VISUAL_TICKS = 4; // ~320 ms de pausa -> indica "Concluindo..."
+const END_OF_SPEECH_TICKS = 13; // ~1,04 s de silêncio sustentado -> envia sozinho
+const NO_SPEECH_SLEEP_MS = 5_000;
+const MIN_SPEECH_MS = 260;
+const MIN_MANUAL_RECORDING_MS = 320;
 const MAX_RECORDING_SECONDS = 15;
 
 const VOICE_RECORDING_OPTIONS: RecordingOptions = {
@@ -115,8 +119,8 @@ function normalizeMeteringDb(metering?: number): number {
   return Math.max(0, Math.min(1, scaled));
 }
 
-function isCapturingPhase(phase: VoiceInteractionPhase): boolean {
-  return phase === 'listening' || phase === 'speech';
+export function isCapturingPhase(phase: VoiceInteractionPhase): boolean {
+  return phase === 'listening' || phase === 'speech' || phase === 'ending';
 }
 
 export function useVoiceInteraction({
@@ -138,18 +142,24 @@ export function useVoiceInteraction({
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [autoDetectActive, setAutoDetectActive] = useState(Platform.OS !== 'web');
   const [lastTranscript, setLastTranscript] = useState<string | null>(null);
+  const [transcriptWasCorrected, setTranscriptWasCorrected] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
 
   const phaseRef = useRef<VoiceInteractionPhase>('idle');
   const mountedRef = useRef(true);
   const interactionTokenRef = useRef(0);
   const sessionIdRef = useRef<string | null>(null);
+
+  // Estado interno do VAD adaptativo com queda relativa ao pico de voz
   const recordingStartedAtRef = useRef<number>(0);
   const speechStartedAtRef = useRef<number>(0);
-  const lastVoiceAtRef = useRef<number>(0);
   const consecutiveSpeechTicksRef = useRef<number>(0);
+  const silenceTicksRef = useRef<number>(0);
+  const resumeVoiceTicksRef = useRef<number>(0);
   const ambientSamplesRef = useRef<number[]>([]);
-  const ambientFloorDbRef = useRef<number | null>(null);
+  const noiseFloorDbRef = useRef<number | null>(null);
+  const speechPeakDbRef = useRef<number>(-32);
+  const smoothedDbRef = useRef<number>(-55);
   const receivedMeteringRef = useRef<boolean>(false);
   const consecutiveEmptyCountRef = useRef<number>(0);
 
@@ -210,13 +220,14 @@ export function useVoiceInteraction({
     statusClearTimerRef.current = setTimeout(() => {
       if (mountedRef.current && phaseRef.current === 'idle') {
         setStatusText(null);
+        setTranscriptWasCorrected(false);
       }
     }, delayMs);
   }, []);
 
   /**
    * Coloca o microfone em repouso automático quando o estudante fica em silêncio,
-   * liberando hardware/CPU e sem desperdiçar rede ou bateria.
+   * liberando hardware/CPU sem gastar rede nem bateria.
    */
   const sleepForBattery = useCallback(async () => {
     if (!isCapturingPhase(phaseRef.current)) return;
@@ -236,8 +247,9 @@ export function useVoiceInteraction({
 
     if (!mountedRef.current) return;
     setPhaseSafe('idle');
-    setStatusText('Microfone em repouso para economizar bateria.');
-    scheduleStatusClear(4500);
+    setTranscriptWasCorrected(false);
+    setStatusText('Em repouso para economizar bateria.');
+    scheduleStatusClear(3800);
   }, [clearTimers, recorder, resetMeters, scheduleStatusClear, setPhaseSafe]);
 
   const cancelListening = useCallback(async () => {
@@ -254,6 +266,7 @@ export function useVoiceInteraction({
     await setNativeAudioSessionMode('playback');
     if (mountedRef.current) {
       setStatusText(null);
+      setTranscriptWasCorrected(false);
     }
     setPhaseSafe('idle');
   }, [clearTimers, recorder, resetMeters, setPhaseSafe]);
@@ -268,7 +281,8 @@ export function useVoiceInteraction({
 
     setPhaseSafe('processing');
     if (mountedRef.current) {
-      setStatusText('Entendendo o que você disse...');
+      setTranscriptWasCorrected(false);
+      setStatusText('Avaliando sua fala...');
     }
 
     const pickValidUri = (): string | null => {
@@ -288,7 +302,6 @@ export function useVoiceInteraction({
     let audioUri: string | null = null;
     try {
       await recorder.stop();
-      // Garante que o MediaRecorder finalize o cabeçalho MP4/M4A em disco antes do upload
       await new Promise((resolve) => setTimeout(resolve, 140));
       audioUri = pickValidUri();
     } catch {
@@ -303,8 +316,8 @@ export function useVoiceInteraction({
 
     if (elapsedMs < MIN_MANUAL_RECORDING_MS || !audioUri) {
       setPhaseSafe('idle');
-      setStatusText('Fale com calma perto do microfone — paro sozinha ao concluir.');
-      scheduleStatusClear(4500);
+      setStatusText('Fale perto do microfone — concluo sozinha ao pausar.');
+      scheduleStatusClear(4200);
       return;
     }
 
@@ -329,14 +342,23 @@ export function useVoiceInteraction({
       }
 
       sessionIdRef.current = response.session_id;
-      const heard = response.transcript?.trim() ?? '';
+      const corrected = response.corrected_transcript?.trim() ?? '';
+      const raw = response.raw_transcript?.trim() ?? '';
+      const heard = corrected || response.transcript?.trim() || '';
+      const adjusted =
+        Boolean(corrected) &&
+        Boolean(raw) &&
+        corrected.toLowerCase() !== raw.toLowerCase();
+
       if (heard) {
         consecutiveEmptyCountRef.current = 0;
         setLastTranscript(heard);
-        setStatusText(`Você disse: “${heard}”`);
+        setTranscriptWasCorrected(adjusted);
+        setStatusText(`“${heard}”`);
       } else {
         consecutiveEmptyCountRef.current += 1;
-        setStatusText('Não ouvi com clareza. Pode falar novamente?');
+        setTranscriptWasCorrected(false);
+        setStatusText('Não ouvi com clareza. Pode repetir?');
       }
 
       const outcome = onResponseRef.current(response) ?? {};
@@ -347,7 +369,6 @@ export function useVoiceInteraction({
           act.params?.after_speech === true
       );
 
-      // No modo "Falar com a ClarIA", volta a escutar após responder (e dorme em 5,5s se ficar calado)
       const wantsAutoListen =
         !outcome.willNavigate &&
         consecutiveEmptyCountRef.current < 2 &&
@@ -369,7 +390,7 @@ export function useVoiceInteraction({
             if (mountedRef.current && phaseRef.current === 'idle') {
               void startListeningRef.current();
             }
-          }, 520);
+          }, 480);
         } else {
           scheduleStatusClear(5500);
         }
@@ -392,10 +413,11 @@ export function useVoiceInteraction({
       const message =
         err instanceof Error
           ? err.message
-          : 'Não consegui entender agora. Tente tocar no microfone novamente.';
+          : 'Não consegui entender agora. Tente novamente.';
       setPhaseSafe('error');
+      setTranscriptWasCorrected(false);
       setStatusText(message);
-      scheduleStatusClear(6000);
+      scheduleStatusClear(5500);
     }
   }, [clearTimers, recorder, resetMeters, scheduleStatusClear, setPhaseSafe, studentId]);
 
@@ -424,8 +446,8 @@ export function useVoiceInteraction({
 
       if (!permission.granted) {
         setPhaseSafe('error');
-        setStatusText('Permita o uso do microfone para falar com a ClarIA.');
-        scheduleStatusClear(6500);
+        setStatusText('Permita o microfone para falar com a ClarIA.');
+        scheduleStatusClear(6000);
         return;
       }
 
@@ -447,22 +469,26 @@ export function useVoiceInteraction({
       const startedAt = Date.now();
       recordingStartedAtRef.current = startedAt;
       speechStartedAtRef.current = 0;
-      lastVoiceAtRef.current = 0;
       consecutiveSpeechTicksRef.current = 0;
+      silenceTicksRef.current = 0;
+      resumeVoiceTicksRef.current = 0;
       ambientSamplesRef.current = [];
-      ambientFloorDbRef.current = null;
+      noiseFloorDbRef.current = null;
+      speechPeakDbRef.current = -32;
+      smoothedDbRef.current = -55;
       receivedMeteringRef.current = false;
 
       recorder.record({ forDuration: MAX_RECORDING_SECONDS });
       setPhaseSafe('listening');
+      setTranscriptWasCorrected(false);
       setAutoDetectActive(Platform.OS !== 'web');
       setStatusText(
         Platform.OS === 'web'
-          ? 'Pode falar... toque de novo quando terminar.'
-          : 'Pode falar... paro sozinha quando você concluir.'
+          ? 'Pode falar — toque para enviar.'
+          : 'Pode falar...'
       );
 
-      // Loop leve (100 ms) de VAD adaptativo: conclui fala ao pausar e dorme se não houver voz
+      // VAD adaptativo (80 ms): piso de ruído dinâmico + queda relativa ao pico da voz do usuário
       vadIntervalRef.current = setInterval(() => {
         if (!mountedRef.current || token !== interactionTokenRef.current) {
           clearTimers();
@@ -488,7 +514,6 @@ export function useVoiceInteraction({
           setAudioLevel(normalizeMeteringDb(db));
         }
 
-        // Em plataformas sem metering (ex.: Web), mantém envio manual + limite de segurança
         if (!receivedMeteringRef.current) {
           if (elapsed > 1500) {
             setAutoDetectActive(false);
@@ -497,8 +522,10 @@ export function useVoiceInteraction({
         }
 
         const currentDb = db as number;
+        smoothedDbRef.current = 0.62 * currentDb + 0.38 * smoothedDbRef.current;
+        const smoothedDb = smoothedDbRef.current;
 
-        // 1. Calibração rápida do ruído ambiente (320 ms iniciais)
+        // 1. Calibração rápida do piso de ruído ambiente (primeiros 280 ms)
         if (elapsed < AMBIENT_CALIBRATION_MS) {
           if (currentDb > -155) {
             ambientSamplesRef.current.push(currentDb);
@@ -506,30 +533,38 @@ export function useVoiceInteraction({
           return;
         }
 
-        if (ambientFloorDbRef.current === null) {
+        if (noiseFloorDbRef.current === null) {
           const samples = ambientSamplesRef.current;
           if (samples.length > 0) {
             const sorted = [...samples].sort((a, b) => a - b);
-            const median = sorted[Math.floor(sorted.length / 2)];
-            ambientFloorDbRef.current = Math.max(-60, Math.min(-24, median));
+            const p30 = sorted[Math.floor(sorted.length * 0.3)];
+            noiseFloorDbRef.current = Math.max(-62, Math.min(-26, p30));
           } else {
-            ambientFloorDbRef.current = -48;
+            noiseFloorDbRef.current = -48;
           }
         }
 
-        const ambient = ambientFloorDbRef.current;
-        const onsetThresholdDb = Math.max(-42, Math.min(-18, ambient + 8.5));
-        const continueThresholdDb = onsetThresholdDb - 4.5;
+        const noiseFloor = noiseFloorDbRef.current;
+        const onsetThreshold = Math.max(-38, Math.min(-16, noiseFloor + 9.5));
 
-        // 2. Aguardando início da fala -> dorme em 5,5s se não falar (economia de bateria)
+        // 2. Aguardando início da voz -> adapta ruído ambiente e entra em repouso após 5s de silêncio
         if (phaseRef.current === 'listening') {
-          if (currentDb >= onsetThresholdDb) {
+          if (currentDb < noiseFloor + 5 && currentDb > -155) {
+            noiseFloorDbRef.current = Math.max(
+              -62,
+              Math.min(-26, noiseFloor * 0.9 + currentDb * 0.1)
+            );
+          }
+
+          if (currentDb >= onsetThreshold) {
             consecutiveSpeechTicksRef.current += 1;
             if (consecutiveSpeechTicksRef.current >= ONSET_CONSECUTIVE_TICKS) {
               speechStartedAtRef.current = now;
-              lastVoiceAtRef.current = now;
+              speechPeakDbRef.current = Math.max(currentDb, onsetThreshold + 4);
+              silenceTicksRef.current = 0;
+              resumeVoiceTicksRef.current = 0;
               setPhaseSafe('speech');
-              setStatusText('Ouvindo você... concluo assim que pausar.');
+              setStatusText(null);
             }
           } else {
             consecutiveSpeechTicksRef.current = 0;
@@ -540,23 +575,60 @@ export function useVoiceInteraction({
           return;
         }
 
-        // 3. Fala em andamento -> conclui e envia automaticamente após 1,35s de silêncio
-        if (phaseRef.current === 'speech') {
-          if (currentDb >= continueThresholdDb) {
-            lastVoiceAtRef.current = now;
-          } else {
-            const silenceMs = now - lastVoiceAtRef.current;
-            const spokenMs = now - speechStartedAtRef.current;
-            if (silenceMs >= SILENCE_AFTER_SPEECH_MS && spokenMs >= MIN_SPEECH_MS) {
-              void stopAndSendRef.current();
+        // 3. Fala detectada -> usa critério duplo (piso + queda de 13 dB em relação ao pico da voz)
+        speechPeakDbRef.current = Math.max(
+          onsetThreshold + 3,
+          Math.max(speechPeakDbRef.current - 0.18, currentDb)
+        );
+        const floorMargin = noiseFloor + 6.5;
+        const peakDropThreshold = speechPeakDbRef.current - 13.0;
+        const silenceThreshold = Math.max(
+          -39,
+          Math.min(-18, Math.max(floorMargin, peakDropThreshold))
+        );
+
+        const isQuietNow =
+          smoothedDb < silenceThreshold && currentDb < silenceThreshold + 2.5;
+
+        if (!isQuietNow) {
+          // Exige voz real (ou 2 ticks acima do limiar) para cancelar contagem de fim de fala
+          if (currentDb >= onsetThreshold || resumeVoiceTicksRef.current >= 1) {
+            silenceTicksRef.current = 0;
+            resumeVoiceTicksRef.current = 0;
+            if (phaseRef.current === 'ending') {
+              setPhaseSafe('speech');
             }
+          } else {
+            resumeVoiceTicksRef.current += 1;
           }
+          return;
+        }
+
+        resumeVoiceTicksRef.current = 0;
+        silenceTicksRef.current += 1;
+        const spokenMs = now - speechStartedAtRef.current;
+
+        if (
+          silenceTicksRef.current >= END_OF_SPEECH_TICKS &&
+          spokenMs >= MIN_SPEECH_MS
+        ) {
+          void stopAndSendRef.current();
+        } else if (
+          silenceTicksRef.current >= ENDING_VISUAL_TICKS &&
+          spokenMs >= MIN_SPEECH_MS &&
+          phaseRef.current === 'speech'
+        ) {
+          setPhaseSafe('ending');
         }
       }, VAD_POLL_INTERVAL_MS);
 
       maxDurationTimerRef.current = setTimeout(() => {
         if (!mountedRef.current || token !== interactionTokenRef.current) return;
-        if (phaseRef.current === 'speech' || !receivedMeteringRef.current) {
+        if (
+          phaseRef.current === 'speech' ||
+          phaseRef.current === 'ending' ||
+          !receivedMeteringRef.current
+        ) {
           void stopAndSendRef.current();
         } else if (phaseRef.current === 'listening') {
           void sleepForBatteryRef.current();
@@ -566,8 +638,8 @@ export function useVoiceInteraction({
       await setNativeAudioSessionMode('playback');
       if (!mountedRef.current) return;
       setPhaseSafe('error');
-      setStatusText('Não consegui abrir o microfone agora. Tente novamente.');
-      scheduleStatusClear(5000);
+      setStatusText('Não consegui abrir o microfone agora.');
+      scheduleStatusClear(4500);
     }
   }, [clearTimers, recorder, resetMeters, scheduleStatusClear, setPhaseSafe, studentId]);
 
@@ -579,7 +651,6 @@ export function useVoiceInteraction({
       }
       const attempt = () => {
         if (!mountedRef.current || phaseRef.current !== 'idle') return;
-        // Nunca interrompe uma fala da ClarIA que ainda esteja em andamento (ex.: handoff entre telas)
         if (isSpeakingNow()) {
           autoListenTimerRef.current = setTimeout(attempt, 450);
           return;
@@ -598,14 +669,12 @@ export function useVoiceInteraction({
   }, [sleepForBattery, startListening, stopAndSend]);
 
   const toggleListening = useCallback(async () => {
-    if (phaseRef.current === 'speech') {
+    if (phaseRef.current === 'speech' || phaseRef.current === 'ending') {
       await stopAndSend();
     } else if (phaseRef.current === 'listening') {
       if (!receivedMeteringRef.current) {
-        // Na Web (sem metering), o 2º toque conclui e envia normalmente
         await stopAndSend();
       } else {
-        // No celular, tocar enquanto ainda não falou coloca em repouso imediato
         await sleepForBattery();
       }
     } else if (phaseRef.current === 'speaking') {
@@ -638,6 +707,7 @@ export function useVoiceInteraction({
     durationSeconds,
     autoDetectActive,
     lastTranscript,
+    transcriptWasCorrected,
     statusText,
     toggleListening,
     startListening,
