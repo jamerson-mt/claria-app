@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ArrowRight, LogOut, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
@@ -51,41 +51,40 @@ export default function StudentWelcomeScreen() {
     }
   }, [studentId, tabletStatus]);
 
-  // Planeja orientação contextual única ao entrar nesta tela (sem repetir "Olá" ao voltar)
-  useEffect(() => {
-    if (!studentId) return;
-    let active = true;
+  // Planeja orientação contextual sempre que a tela ganha foco (inclusive ao retornar via Voltar)
+  useFocusEffect(
+    useCallback(() => {
+      if (!studentId) return undefined;
+      let active = true;
 
-    void planEntryRef.current('welcome').then((plan) => {
-      if (!active || !plan.shouldSpeak) return;
-      void speakPtBr(plan.text, {
-        studentId,
-        cues: plan.cues,
-        onStart: () => {
-          if (active) setIsSpeaking(true);
-        },
-        onHighlightChange: (target) => {
-          if (active) setSpotlight(target);
-        },
-        onDone: () => {
-          if (active) {
-            setIsSpeaking(false);
-            setSpotlight(null);
-          }
-        },
+      void planEntryRef.current('welcome').then((plan) => {
+        if (!active || !plan.shouldSpeak) return;
+        void speakPtBr(plan.text, {
+          studentId,
+          cues: plan.cues,
+          onStart: () => {
+            if (active) setIsSpeaking(true);
+          },
+          onHighlightChange: (target) => {
+            if (active) setSpotlight(target);
+          },
+          onDone: () => {
+            if (active) {
+              setIsSpeaking(false);
+              setSpotlight(null);
+            }
+          },
+        });
       });
-    });
 
-    return () => {
-      active = false;
-    };
-  }, [studentId]);
-
-  useEffect(() => {
-    return () => {
-      void stopSpeaking();
-    };
-  }, []);
+      return () => {
+        active = false;
+        setIsSpeaking(false);
+        setSpotlight(null);
+        void stopSpeaking();
+      };
+    }, [studentId])
+  );
 
   useEffect(() => {
     const intervalId = setInterval(() => {

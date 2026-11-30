@@ -24,6 +24,72 @@ export interface VoiceUploadInput {
   payload: VoiceInteractPayload;
 }
 
+function normalizeNativeFileUri(rawUri: string): string {
+  const trimmed = rawUri.trim();
+  if (!trimmed) return trimmed;
+  if (/^(file|content|ph|assets-library):\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return trimmed.startsWith('/') ? `file://${trimmed}` : `file:///${trimmed}`;
+}
+
+function uploadMultipartNative<T>(
+  url: string,
+  formData: FormData,
+  timeoutMs: number,
+  baseUrl: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.timeout = timeoutMs;
+    xhr.setRequestHeader('Accept', 'application/json');
+
+    xhr.onload = () => {
+      const rawText = xhr.responseText ?? '';
+      let parsed: unknown = rawText;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        // Resposta não-JSON
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(parsed as T);
+        return;
+      }
+
+      const detail =
+        typeof parsed === 'object' && parsed !== null && 'detail' in parsed
+          ? String((parsed as { detail: unknown }).detail)
+          : `Não foi possível processar sua fala (HTTP ${xhr.status}).`;
+      reject(new ApiError(detail, xhr.status, false));
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new ApiError(
+          `Não consegui enviar o áudio para ${baseUrl}. Confira se o servidor está ativo na mesma rede.`,
+          0,
+          true
+        )
+      );
+    };
+
+    xhr.ontimeout = () => {
+      reject(
+        new ApiError(
+          'A transcrição demorou mais que o esperado. Tente falar uma frase um pouco mais curta.',
+          408,
+          false
+        )
+      );
+    };
+
+    xhr.send(formData);
+  });
+}
+
 export const agentApi = {
   calibrate(payload: CalibrationRequest): Promise<CalibrationResponse> {
     return apiRequest<CalibrationResponse>('/api/v1/agent/calibrate', {
@@ -53,7 +119,7 @@ export const agentApi = {
   },
 
   /**
-   * Envia o áudio gravado nativamente (Android/iOS .m4a ou Web .webm) via multipart/form-data
+   * Envia o áudio gravado nativamente (Android/iOS .m4a via XMLHttpRequest ou Web .webm via fetch)
    * para transcrição Whisper no backend e retorno unificado com ações + áudio Layla.
    */
   async interactVoice({
@@ -69,22 +135,24 @@ export const agentApi = {
     const resolvedName = filename ?? (Platform.OS === 'web' ? 'voz.webm' : 'voz.m4a');
     const resolvedMime = mimeType ?? (Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4');
 
-    if (Platform.OS === 'web') {
-      const audioRes = await fetch(audioUri);
-      const audioBlob = await audioRes.blob();
-      formData.append('audio', audioBlob, resolvedName);
-    } else {
+    if (Platform.OS !== 'web') {
+      const normalizedUri = normalizeNativeFileUri(audioUri);
       formData.append('audio', {
-        uri: audioUri,
+        uri: normalizedUri,
         name: resolvedName,
         type: resolvedMime,
       } as unknown as Blob);
+      formData.append('payload', JSON.stringify(payload));
+      return uploadMultipartNative<AgentInteractionResponse>(url, formData, 40_000, baseUrl);
     }
 
+    const audioRes = await fetch(audioUri);
+    const audioBlob = await audioRes.blob();
+    formData.append('audio', audioBlob, resolvedName);
     formData.append('payload', JSON.stringify(payload));
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 35_000);
+    const timeoutId = setTimeout(() => controller.abort(), 40_000);
 
     try {
       const response = await fetch(url, {

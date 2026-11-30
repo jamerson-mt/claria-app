@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, BookOpen, LogOut, Sparkles, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Badge } from '@/components/ui/Badge';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -54,29 +54,33 @@ export default function StudentSessionScreen() {
     }
   }, [studentId, tabletStatus]);
 
-  // Orientação contextual única (diferencia 1ª entrada de retorno aos estudos) + destaque em tempo real
-  useEffect(() => {
-    if (!studentId) return;
-    let active = true;
+  // Orientação contextual sempre que a tela de estudos recebe foco (inclusive voltando de Ajustes)
+  useFocusEffect(
+    useCallback(() => {
+      if (!studentId) return undefined;
+      let active = true;
 
-    void planEntryRef.current('session').then((plan) => {
-      if (!active || !plan.shouldSpeak) return;
-      void speakPtBr(plan.text, {
-        studentId,
-        cues: plan.cues,
-        onHighlightChange: (target) => {
-          if (active) setSpotlight(target);
-        },
-        onDone: () => {
-          if (active) setSpotlight(null);
-        },
+      void planEntryRef.current('session').then((plan) => {
+        if (!active || !plan.shouldSpeak) return;
+        void speakPtBr(plan.text, {
+          studentId,
+          cues: plan.cues,
+          onHighlightChange: (target) => {
+            if (active) setSpotlight(target);
+          },
+          onDone: () => {
+            if (active) setSpotlight(null);
+          },
+        });
       });
-    });
 
-    return () => {
-      active = false;
-    };
-  }, [studentId]);
+      return () => {
+        active = false;
+        setSpotlight(null);
+        void stopSpeaking();
+      };
+    }, [studentId])
+  );
 
   useEffect(() => {
     const intervalId = setInterval(() => {
@@ -86,12 +90,6 @@ export default function StudentSessionScreen() {
       clearInterval(intervalId);
     };
   }, [refreshStatus]);
-
-  useEffect(() => {
-    return () => {
-      void stopSpeaking();
-    };
-  }, []);
 
   const replaySessionOverview = () => {
     if (!student) return;

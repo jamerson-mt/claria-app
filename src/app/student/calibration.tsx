@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, Check, Mic, Type, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
 import { Button } from '@/components/ui/Button';
@@ -77,37 +77,36 @@ export default function StudentCalibrationScreen() {
     }
   }, [hasStudent]);
 
-  // Orientação contextual em tempo real: acende cada card conforme a ClarIA fala sobre ele
-  useEffect(() => {
-    if (!studentId) return;
-    let active = true;
+  // Orientação contextual em tempo real ao focar a tela de ajustes
+  useFocusEffect(
+    useCallback(() => {
+      if (!studentId) return undefined;
+      handoffSpeechToSessionRef.current = false;
+      let active = true;
 
-    void planEntryRef.current('calibration').then((plan) => {
-      if (!active || !plan.shouldSpeak) return;
-      void speakPtBr(plan.text, {
-        studentId,
-        cues: plan.cues,
-        onHighlightChange: (target) => {
-          if (active) setSpotlight(target);
-        },
-        onDone: () => {
-          if (active) setSpotlight(null);
-        },
+      void planEntryRef.current('calibration').then((plan) => {
+        if (!active || !plan.shouldSpeak) return;
+        void speakPtBr(plan.text, {
+          studentId,
+          cues: plan.cues,
+          onHighlightChange: (target) => {
+            if (active) setSpotlight(target);
+          },
+          onDone: () => {
+            if (active) setSpotlight(null);
+          },
+        });
       });
-    });
 
-    return () => {
-      active = false;
-    };
-  }, [studentId]);
-
-  useEffect(() => {
-    return () => {
-      if (!handoffSpeechToSessionRef.current) {
-        void stopSpeaking();
-      }
-    };
-  }, []);
+      return () => {
+        active = false;
+        setSpotlight(null);
+        if (!handoffSpeechToSessionRef.current) {
+          void stopSpeaking();
+        }
+      };
+    }, [studentId])
+  );
 
   const applyToggleOption = (
     optionKey: CalibrationOptionKey,

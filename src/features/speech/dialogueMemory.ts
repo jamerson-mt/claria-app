@@ -28,8 +28,9 @@ export interface ScreenGuidancePlan {
   newFacts: string[];
 }
 
-const DIALOGUE_MEMORY_PREFIX = 'claria_dialogue_memory_v1_';
+const DIALOGUE_MEMORY_PREFIX = 'claria_dialogue_memory_v2_';
 const MAX_RECENT_UTTERANCES = 12;
+const HANDOFF_GRACE_MS = 6500;
 
 export function getTodayKey(): string {
   const now = new Date();
@@ -143,6 +144,9 @@ export interface PlanGuidanceInput {
 export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan {
   const { memory, screen, studentName, isCalibrated, isVoiceCompanionActive } = input;
   const facts = new Set(memory.spokenFacts);
+  const now = Date.now();
+  const lastUtterance = memory.recentUtterances[memory.recentUtterances.length - 1] ?? null;
+
   const silent: ScreenGuidancePlan = {
     shouldSpeak: false,
     intent: 'silent',
@@ -150,6 +154,15 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
     cues: [],
     newFacts: [],
   };
+
+  // Se acabamos de fazer handoff falado para esta mesma tela (< 6.5s), não interrompe a fala em andamento
+  if (
+    lastUtterance &&
+    lastUtterance.screen === screen &&
+    now - lastUtterance.at < HANDOFF_GRACE_MS
+  ) {
+    return silent;
+  }
 
   if (screen === 'welcome') {
     // 1º acolhimento do dia: boas-vindas nominal completa com destaque em tempo real
@@ -172,19 +185,19 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       };
     }
 
-    // Retorno ao início vindo de outra tela (sem repetir "Olá, Seu José")
-    if (
-      isVoiceCompanionActive &&
-      memory.lastScreen !== null &&
-      memory.lastScreen !== 'welcome' &&
-      !facts.has('return_welcome')
-    ) {
+    if (!isVoiceCompanionActive) {
+      return silent;
+    }
+
+    // Retorno ao início (sem nunca repetir "Olá, Seu José"): alterna frases curtas e contextuais
+    const returnVariant = (memory.screenVisits.welcome ?? 0) % 3;
+    if (returnVariant === 1) {
       const text = isCalibrated
         ? `Você retornou ao início, ${studentName}. Vamos voltar aos estudos?`
         : `Você retornou ao início, ${studentName}. Toque em começar quando quiser continuar.`;
       return {
         shouldSpeak: true,
-        intent: 'return_welcome',
+        intent: 'return_welcome_1',
         text,
         cues: [
           { match: 'Você retornou ao início', targetId: 'heading' },
@@ -194,7 +207,30 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       };
     }
 
-    return silent;
+    if (returnVariant === 2) {
+      const ctaPhrase = isCalibrated ? 'continuar estudos' : 'começar';
+      const text = `Estamos na tela inicial. Toque em ${ctaPhrase} ou fale comigo pelo microfone.`;
+      return {
+        shouldSpeak: true,
+        intent: 'return_welcome_2',
+        text,
+        cues: [{ match: ctaPhrase, targetId: 'cta' }],
+        newFacts: ['return_welcome'],
+      };
+    }
+
+    const text = isCalibrated
+      ? `Tudo pronto para voltar aos estudos, ${studentName}. Toque em continuar estudos.`
+      : `Tudo pronto, ${studentName}. Toque em começar quando quiser.`;
+    return {
+      shouldSpeak: true,
+      intent: 'return_welcome_3',
+      text,
+      cues: [
+        { match: isCalibrated ? 'continuar estudos' : 'começar', targetId: 'cta' },
+      ],
+      newFacts: ['return_welcome'],
+    };
   }
 
   if (screen === 'calibration') {
@@ -218,11 +254,12 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       };
     }
 
-    if (memory.lastScreen === 'session' && !facts.has('return_calibration')) {
+    const calVariant = (memory.screenVisits.calibration ?? 0) % 2;
+    if (calVariant === 1) {
       return {
         shouldSpeak: true,
-        intent: 'return_calibration',
-        text: 'Aqui nos ajustes você pode mudar voz, texto maior ou tema quando quiser. Depois, toque em aplicar e continuar.',
+        intent: 'return_calibration_1',
+        text: 'Aqui nos ajustes você pode mudar voz, texto maior ou tema. Depois, toque em aplicar e continuar.',
         cues: [
           { match: 'voz', targetId: 'ouvir' },
           { match: 'texto maior', targetId: 'ler-maior' },
@@ -233,7 +270,13 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       };
     }
 
-    return silent;
+    return {
+      shouldSpeak: true,
+      intent: 'return_calibration_2',
+      text: 'Ajustes abertos. Escolha o que quiser mudar ou diga pelo microfone, e toque em aplicar e continuar.',
+      cues: [{ match: 'aplicar e continuar', targetId: 'finish' }],
+      newFacts: ['return_calibration'],
+    };
   }
 
   if (screen === 'session') {
@@ -255,24 +298,31 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       };
     }
 
-    if (
-      memory.lastScreen !== null &&
-      memory.lastScreen !== 'session' &&
-      !facts.has('return_session')
-    ) {
+    const sessionVariant = (memory.screenVisits.session ?? 0) % 2;
+    if (sessionVariant === 1) {
       return {
         shouldSpeak: true,
-        intent: 'return_session',
-        text: `De volta aos estudos, ${studentName}. Escolha uma atividade abaixo ou toque em ajustes se precisar mudar algo.`,
+        intent: 'return_session_1',
+        text: `De volta aos estudos, ${studentName}. Escolha Experiência ClarIA ou Leitura e Compreensão, ou toque em ajustes.`,
         cues: [
-          { match: 'atividade abaixo', targetId: 'experiencia' },
+          { match: 'Experiência ClarIA', targetId: 'experiencia' },
+          { match: 'Leitura e Compreensão', targetId: 'leitura' },
           { match: 'ajustes', targetId: 'adjust' },
         ],
         newFacts: ['return_session'],
       };
     }
 
-    return silent;
+    return {
+      shouldSpeak: true,
+      intent: 'return_session_2',
+      text: `Seus estudos estão prontos, ${studentName}. Qual atividade vamos abrir agora?`,
+      cues: [
+        { match: `Seus estudos estão prontos, ${studentName}`, targetId: 'heading' },
+        { match: 'Qual atividade', targetId: 'experiencia' },
+      ],
+      newFacts: ['return_session'],
+    };
   }
 
   return silent;

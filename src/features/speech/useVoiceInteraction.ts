@@ -206,14 +206,28 @@ export function useVoiceInteraction({
       setStatusText('Entendendo o que você disse...');
     }
 
+    const pickValidUri = (): string | null => {
+      const candidates = [
+        recorder.uri,
+        latestRecordedUrlRef.current,
+        recorder.getStatus()?.url,
+      ];
+      for (const candidate of candidates) {
+        if (typeof candidate === 'string' && candidate.trim().length > 0) {
+          return candidate.trim();
+        }
+      }
+      return null;
+    };
+
     let audioUri: string | null = null;
     try {
       await recorder.stop();
-      // Pequeno respiro para o container nativo/web finalizar o arquivo/blob
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      audioUri = recorder.uri ?? latestRecordedUrlRef.current;
+      // Garante que o MediaRecorder finalize o cabeçalho MP4/M4A em disco antes do upload
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      audioUri = pickValidUri();
     } catch {
-      audioUri = recorder.uri ?? latestRecordedUrlRef.current;
+      audioUri = pickValidUri();
     } finally {
       await setNativeAudioSessionMode('playback');
     }
@@ -350,7 +364,15 @@ export function useVoiceInteraction({
 
       latestRecordedUrlRef.current = null;
       await setNativeAudioSessionMode('recording');
-      await recorder.prepareToRecordAsync(VOICE_RECORDING_OPTIONS);
+      try {
+        await recorder.prepareToRecordAsync(VOICE_RECORDING_OPTIONS);
+      } catch {
+        // Fallback para dispositivos Android que restringem audioSource=voice_recognition ou mono
+        await recorder.prepareToRecordAsync({
+          ...RecordingPresets.HIGH_QUALITY,
+          isMeteringEnabled: true,
+        });
+      }
       if (!mountedRef.current || token !== interactionTokenRef.current) {
         await setNativeAudioSessionMode('playback');
         return;
