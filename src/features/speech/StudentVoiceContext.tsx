@@ -27,7 +27,7 @@ export type CalibrationPreferenceCommand =
 
 export interface PendingCalibrationMacro {
   commands: CalibrationPreferenceCommand[];
-  returnRoute: '/student/session' | '/student/welcome';
+  returnRoute: '/student/session' | '/student/welcome' | '/student/alphabet' | '/student/reading';
   autoApply: boolean;
 }
 

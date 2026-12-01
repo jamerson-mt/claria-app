@@ -4,7 +4,7 @@
 
 export type UserRole = 'admin' | 'teacher';
 export type ClassroomShift = 'manha' | 'tarde' | 'noite';
-export type AgeGroup = '15–29' | '30–59' | '60+';
+export type AgeGroup = '6–10' | '11–14' | '15–29' | '30–59' | '60+';
 export type TabletStatus = 'waiting' | 'paired' | 'released';
 
 export interface UserSummary {

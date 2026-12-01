@@ -97,6 +97,25 @@ export function getPairingPhrase(codeStr: string): string {
   return `Olá! Quando o professor chamar, diga que o seu número é ${numberWords}.`;
 }
 
+export type StudentAudienceProfile = 'fundamental' | 'eja';
+
+/**
+ * Resolve o perfil pedagógico (Ensino Fundamental vs. EJA) a partir da faixa etária cadastrada.
+ * Permite que o mesmo aplicativo adapte linguagem, textos e tom da IA automaticamente.
+ */
+export function resolveStudentAudience(ageGroup?: string | null): StudentAudienceProfile {
+  const normalized = (ageGroup ?? '').trim();
+  if (
+    normalized === '6–10' ||
+    normalized === '6-10' ||
+    normalized === '11–14' ||
+    normalized === '11-14'
+  ) {
+    return 'fundamental';
+  }
+  return 'eja';
+}
+
 export function formatShiftLabel(shift: string): string {
   switch (shift) {
     case 'manha':

@@ -16,7 +16,7 @@ import {
 } from '@/features/speech/StudentVoiceContext';
 import type { VoiceActionOutcome } from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
-import { CALIBRATION_LABELS } from '@/features/student/utils';
+import { CALIBRATION_LABELS, resolveStudentAudience } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
@@ -30,7 +30,7 @@ export default function StudentSessionScreen() {
   const {
     tabletStatus,
     isRestoringSession,
-    isVoiceCompanionActive,
+    isDisconnecting,
     refreshStatus,
     planAndRecordScreenEntry,
     getAgentDialogueMetadata,
@@ -47,6 +47,8 @@ export default function StudentSessionScreen() {
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const [unlinkSheetOpen, setUnlinkSheetOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
+  const [isFocused, setIsFocused] = useState(true);
+  const unlinkingRef = useRef(false);
 
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
@@ -57,21 +59,25 @@ export default function StudentSessionScreen() {
   }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
-    if (isRestoringSession) return;
+    if (isRestoringSession || isDisconnecting || unlinkingRef.current || !isFocused) return;
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
+      void cancelListening();
       void stopSpeaking();
+      if (router.canDismiss()) {
+        router.dismissAll();
+      }
       router.replace('/student');
     }
-  }, [isRestoringSession, studentId, tabletStatus]);
+  }, [cancelListening, isDisconnecting, isFocused, isRestoringSession, studentId, tabletStatus]);
 
   const replaySessionOverview = useCallback(() => {
     if (!student) return;
-    const text = `Sessão pronta, ${student.preferred_name}. Você pode escolher Experiência ClarIA para letras e palavras, Leitura e Compreensão para textos, ou tocar em Ajustes.`;
+    const text = `Sessão pronta, ${student.preferred_name}. Você pode escolher Alfabeto e Palavras para letras, imagens e soletração, Leitura e Compreensão para textos, ou tocar em Ajustes.`;
     void speakPtBr(text, {
       studentId: student.id,
       cues: [
         { match: `Sessão pronta, ${student.preferred_name}`, targetId: 'heading' },
-        { match: 'Experiência ClarIA', targetId: 'experiencia' },
+        { match: 'Alfabeto e Palavras', targetId: 'experiencia' },
         { match: 'Leitura e Compreensão', targetId: 'leitura' },
         { match: 'Ajustes', targetId: 'adjust' },
       ],
@@ -88,8 +94,8 @@ export default function StudentSessionScreen() {
         available_options: [
           {
             id: 'experiencia',
-            label: 'experiência',
-            text: 'Experiência ClarIA: letras, palavras e soletração',
+            label: 'alfabeto',
+            text: 'Alfabeto e Palavras: vogais, letras A–Z com imagens e soletração',
           },
           {
             id: 'leitura',
@@ -112,6 +118,9 @@ export default function StudentSessionScreen() {
         ],
         extra: {
           student_name: student?.preferred_name ?? '',
+          audience_profile: resolveStudentAudience(student?.age_group),
+          age_group: student?.age_group ?? '',
+          difficulties: student?.difficulties ?? [],
           is_calibrated: Boolean(student?.calibrated),
           active_preferences: student?.preferences ?? [],
           dialogue_memory: getAgentDialogueMetadata(),
@@ -150,12 +159,24 @@ export default function StudentSessionScreen() {
         }
 
         for (const action of response.frontend_actions) {
-          if (action.target_id === 'experiencia' || action.target_id === 'leitura') {
-            const target = action.target_id;
-            setSpotlight(target);
+          if (action.target_id === 'experiencia') {
+            setSpotlight('experiencia');
             return {
-              afterSpeechAction: () =>
-                setSpotlight((curr) => (curr === target ? null : curr)),
+              willNavigate: true,
+              afterSpeechAction: () => {
+                setSpotlight(null);
+                router.push('/student/alphabet');
+              },
+            };
+          }
+          if (action.target_id === 'leitura') {
+            setSpotlight('leitura');
+            return {
+              willNavigate: true,
+              afterSpeechAction: () => {
+                setSpotlight(null);
+                router.push('/student/reading');
+              },
             };
           }
           if (action.type === 'EXIT_ACTIVITY') {
@@ -164,6 +185,26 @@ export default function StudentSessionScreen() {
             replaySessionOverview();
             return { skipDefaultSpeech: true };
           } else if (action.type === 'NAVIGATE') {
+            if (navRoute === '/student/alphabet') {
+              setSpotlight('experiencia');
+              return {
+                willNavigate: true,
+                afterSpeechAction: () => {
+                  setSpotlight(null);
+                  router.push('/student/alphabet');
+                },
+              };
+            }
+            if (navRoute === '/student/reading') {
+              setSpotlight('leitura');
+              return {
+                willNavigate: true,
+                afterSpeechAction: () => {
+                  setSpotlight(null);
+                  router.push('/student/reading');
+                },
+              };
+            }
             if (navRoute === '/student/calibration') {
               setSpotlight('adjust');
               return {
@@ -196,12 +237,23 @@ export default function StudentSessionScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!studentId) return undefined;
+      setIsFocused(true);
+      if (!studentId || unlinkingRef.current) {
+        return () => {
+          setIsFocused(false);
+        };
+      }
       let active = true;
       const unregister = registerScreen(registrationBuilderRef.current());
 
+      const pollIntervalId = setInterval(() => {
+        if (!unlinkingRef.current) {
+          void refreshStatus();
+        }
+      }, POLL_INTERVAL_MS);
+
       void planEntryRef.current('session').then((plan) => {
-        if (!active) return;
+        if (!active || unlinkingRef.current) return;
         if (!plan.shouldSpeak) {
           scheduleAutoListen(500);
           return;
@@ -223,28 +275,21 @@ export default function StudentSessionScreen() {
 
       return () => {
         active = false;
+        setIsFocused(false);
+        clearInterval(pollIntervalId);
         setSpotlight(null);
         unregister();
         void stopSpeaking();
       };
-    }, [registerScreen, scheduleAutoListen, studentId])
+    }, [refreshStatus, registerScreen, scheduleAutoListen, studentId])
   );
-
-  useEffect(() => {
-    const intervalId = setInterval(() => {
-      void refreshStatus();
-    }, POLL_INTERVAL_MS);
-    return () => {
-      clearInterval(intervalId);
-    };
-  }, [refreshStatus]);
 
   if (isRestoringSession) {
     return <ClarIALoadingScreen message="Retomando sua aula..." />;
   }
 
-  if (!student || !tabletStatus) {
-    return null;
+  if (unlinking || isDisconnecting || !student || !tabletStatus) {
+    return <ClarIALoadingScreen message="Encerrando sua sessão..." />;
   }
 
   const activeLabels =
@@ -252,33 +297,29 @@ export default function StudentSessionScreen() {
       ? student.preferences.map((key) => CALIBRATION_LABELS[key] ?? key)
       : ['Modo padrão'];
 
-  const handleModulePress = (key: ModuleKey, title: string) => {
+  const handleModulePress = (key: ModuleKey) => {
     void cancelListening();
-    setSpotlight(key);
-    if (!isVoiceCompanionActive) {
-      setTimeout(() => {
-        setSpotlight((curr) => (curr === key ? null : curr));
-      }, 900);
+    void stopSpeaking();
+    if (key === 'experiencia') {
+      router.push('/student/alphabet');
       return;
     }
-    const message = `${title} já está com seu perfil adaptado pronto para a próxima etapa da ClarIA, ${student.preferred_name}.`;
-    void speakPtBr(message, {
-      studentId: student.id,
-      onStart: () => setSpotlight(key),
-      onDone: () => setSpotlight((curr) => (curr === key ? null : curr)),
-    });
+    router.push('/student/reading');
   };
 
   const handleConfirmUnlink = async () => {
+    if (unlinkingRef.current) return;
+    unlinkingRef.current = true;
     setUnlinking(true);
-    try {
-      await cancelListening();
-      await unlinkSelf();
-      setUnlinkSheetOpen(false);
-      router.replace('/student');
-    } finally {
-      setUnlinking(false);
+    setUnlinkSheetOpen(false);
+    // Aguarda o fechamento nativo do Modal no Android antes de desmontar a tela
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    await cancelListening();
+    await unlinkSelf();
+    if (router.canDismiss()) {
+      router.dismissAll();
     }
+    router.replace('/student');
   };
 
   return (
@@ -358,10 +399,10 @@ export default function StudentSessionScreen() {
 
         <View style={styles.modulesGrid}>
           <Pressable
-            onPress={() => handleModulePress('experiencia', 'Experiência ClarIA')}
+            onPress={() => handleModulePress('experiencia')}
             accessibilityRole="button"
             accessibilityState={{ selected: spotlight === 'experiencia' }}
-            accessibilityLabel="Experiência ClarIA: letras, palavras e apoio por voz"
+            accessibilityLabel="Alfabeto e Palavras: vogais, letras com imagens e soletração guiada por voz"
             style={({ pressed }) => [
               styles.moduleCard,
               styles.moduleCardPrimary,
@@ -379,7 +420,7 @@ export default function StudentSessionScreen() {
                   { fontFamily: displayFont('bold'), fontSize: scaleFont(20) },
                 ]}
               >
-                Experiência ClarIA
+                Alfabeto e Palavras
               </Text>
               <Text
                 style={[
@@ -387,7 +428,7 @@ export default function StudentSessionScreen() {
                   { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
                 ]}
               >
-                Letras, palavras cotidianas e soletração guiada por voz.
+                Vogais, letras A–Z com imagens e soletração guiada por voz.
               </Text>
             </View>
             <View
@@ -406,7 +447,7 @@ export default function StudentSessionScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() => handleModulePress('leitura', 'Leitura e Compreensão')}
+            onPress={() => handleModulePress('leitura')}
             accessibilityRole="button"
             accessibilityState={{ selected: spotlight === 'leitura' }}
             accessibilityLabel="Leitura e Compreensão: textos do cotidiano com áudio guiado"

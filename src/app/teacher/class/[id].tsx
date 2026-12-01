@@ -20,6 +20,7 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { accessApi } from '@/features/access/api';
 import type { LiveClassSessionResponse, StudentResponse } from '@/features/access/types';
 import { useAuth } from '@/features/auth/AuthContext';
+import { ApiError } from '@/services/apiClient';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import {
   DIFFICULTY_SIGNALS,
@@ -47,7 +48,7 @@ function formatTodayLabel(): string {
 
 export default function TeacherLiveClassScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { token, isLoading: authLoading } = useAuth();
+  const { token, isLoading: authLoading, handleUnauthorized } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -76,11 +77,16 @@ export default function TeacherLiveClassScreen() {
         return data.waiting_tablets.some((t) => t.pairing_id === current) ? current : null;
       });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await handleUnauthorized(err.message);
+        router.replace('/teacher/login');
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Não foi possível sincronizar a turma.');
     } finally {
       setLoading(false);
     }
-  }, [id, token]);
+  }, [handleUnauthorized, id, token]);
 
   useEffect(() => {
     if (authLoading) return;

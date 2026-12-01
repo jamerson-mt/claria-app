@@ -3,11 +3,12 @@ import {
   setAudioModeAsync,
   type AudioPlayer,
 } from 'expo-audio';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as Speech from 'expo-speech';
 import { Platform } from 'react-native';
 import { agentApi } from '@/features/agent/api';
 import type { SpeechPayload } from '@/features/agent/types';
-import { getApiBaseUrl } from '@/services/config';
+import { getApiBaseUrl, getTunnelHeaders } from '@/services/config';
 
 export interface SpeechCue {
   /** Trecho da frase que, ao ser pronunciado, ativa o destaque no elemento. */
@@ -40,11 +41,14 @@ interface CachedPreparedAudio {
 
 const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_EJA_SPEECH_RATE = 0.96;
+const MIN_VALID_MP3_BYTES = 512;
 const preparedAudioCache = new Map<string, CachedPreparedAudio>();
+const localAudioInFlight = new Map<string, Promise<string | null>>();
 
 let speechToken = 0;
 let currentNativeAudioMode: 'playback' | 'recording' | null = null;
 let activeWebAudio: HTMLAudioElement | null = null;
+let activeWebBlobUrl: string | null = null;
 let activeWebRafId: number | null = null;
 let activeNativePlayer: AudioPlayer | null = null;
 let activeNativeSub: { remove: () => void } | null = null;
@@ -70,7 +74,7 @@ export function normalizePtBrPronunciation(text: string): string {
 
 function buildCacheKey(text: string, rate: number): string {
   const normalized = normalizePtBrPronunciation(text).toLowerCase();
-  return `${getApiBaseUrl()}|ptbr-clariia-v4|${rate.toFixed(2)}|${normalized}`;
+  return `${getApiBaseUrl()}|ptbr-clariia-v5|${rate.toFixed(2)}|${normalized}`;
 }
 
 /**
@@ -142,6 +146,108 @@ function isRealNeuralAudio(speech: SpeechPayload | null | undefined): speech is 
 
 function resolveFullAudioUrl(audioUrl: string): string {
   return audioUrl.startsWith('http') ? audioUrl : `${getApiBaseUrl()}${audioUrl}`;
+}
+
+function stableShortHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function buildLocalAudioFilename(fullUrl: string): string {
+  const pathPart = fullUrl.split('?')[0] ?? fullUrl;
+  const rawSlug = pathPart.split('/').pop() ?? 'audio';
+  const safeSlug = rawSlug.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'audio';
+  return `${safeSlug}_${stableShortHash(fullUrl)}.mp3`;
+}
+
+function isProbablyHtmlPayload(bytes: Uint8Array): boolean {
+  let idx = 0;
+  while (idx < bytes.length && idx < 32 && (bytes[idx] === 0x20 || bytes[idx] === 0x0a || bytes[idx] === 0x0d || bytes[idx] === 0x09)) {
+    idx += 1;
+  }
+  // 0x3c = '<' (HTML/XML de página de erro ou aviso do túnel)
+  return idx < bytes.length && bytes[idx] === 0x3c;
+}
+
+/**
+ * Baixa o MP3 completo para o diretório de cache local do dispositivo (com suporte a headers
+ * de túnel como ngrok) antes da reprodução. Assim o ExoPlayer/AVPlayer lê 100% do disco local,
+ * eliminando pausas de buffering no meio das palavras mesmo em conexões instáveis.
+ */
+async function ensureLocalNativeAudioUri(fullUrl: string): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+
+  const existingPromise = localAudioInFlight.get(fullUrl);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const task = (async (): Promise<string | null> => {
+    try {
+      const cacheDir = new Directory(Paths.cache, 'claria_tts');
+      cacheDir.create({ intermediates: true, idempotent: true });
+
+      const fileName = buildLocalAudioFilename(fullUrl);
+      const targetFile = new File(cacheDir, fileName);
+
+      if (targetFile.exists && targetFile.size >= MIN_VALID_MP3_BYTES) {
+        return targetFile.uri;
+      }
+
+      const tmpFile = new File(
+        cacheDir,
+        `${fileName}.${Date.now()}.${Math.floor(Math.random() * 10000)}.part`
+      );
+      const headers = getTunnelHeaders(fullUrl);
+
+      try {
+        await File.downloadFileAsync(fullUrl, tmpFile, {
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
+          idempotent: true,
+        });
+
+        if (!tmpFile.exists || tmpFile.size < MIN_VALID_MP3_BYTES) {
+          if (tmpFile.exists) tmpFile.delete();
+          return null;
+        }
+
+        // Protege contra páginas HTML de erro/aviso (ex.: ngrok ou proxy)
+        const sample = tmpFile.bytesSync();
+        if (sample.length < MIN_VALID_MP3_BYTES || isProbablyHtmlPayload(sample)) {
+          tmpFile.delete();
+          return null;
+        }
+
+        if (targetFile.exists) {
+          try {
+            targetFile.delete();
+          } catch {
+            // segue com overwrite
+          }
+        }
+        await tmpFile.move(targetFile, { overwrite: true });
+        return targetFile.uri;
+      } catch {
+        try {
+          if (tmpFile.exists) tmpFile.delete();
+        } catch {
+          // noop
+        }
+        return null;
+      }
+    } catch {
+      return null;
+    } finally {
+      localAudioInFlight.delete(fullUrl);
+    }
+  })();
+
+  localAudioInFlight.set(fullUrl, task);
+  return task;
 }
 
 /**
@@ -231,6 +337,15 @@ export async function stopSpeaking(): Promise<void> {
     activeWebAudio = null;
   }
 
+  if (activeWebBlobUrl) {
+    try {
+      URL.revokeObjectURL(activeWebBlobUrl);
+    } catch {
+      // noop
+    }
+    activeWebBlobUrl = null;
+  }
+
   cleanupNativePlayer();
 }
 
@@ -264,9 +379,29 @@ async function playRemoteAudioUrl(
 
   activeHighlightReset = clearHighlight;
 
+  const tunnelHeaders = getTunnelHeaders(fullUrl);
+  const hasTunnelHeaders = Object.keys(tunnelHeaders).length > 0;
+
   if (Platform.OS === 'web' && typeof Audio !== 'undefined') {
+    // Na Web, baixa o MP3 inteiro para Blob local antes de tocar (zero buffering durante a fala)
+    let playbackUrl = fullUrl;
+    let blobUrl: string | null = null;
+    try {
+      const res = await fetch(fullUrl, hasTunnelHeaders ? { headers: tunnelHeaders } : undefined);
+      if (!res.ok || token !== speechToken) return false;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (contentType.includes('text/html')) return false;
+      const blob = await res.blob();
+      if (blob.size < MIN_VALID_MP3_BYTES || token !== speechToken) return false;
+      blobUrl = URL.createObjectURL(blob);
+      activeWebBlobUrl = blobUrl;
+      playbackUrl = blobUrl;
+    } catch {
+      if (hasTunnelHeaders) return false;
+    }
+
     return new Promise<boolean>((resolve) => {
-      const audio = new Audio(fullUrl);
+      const audio = new Audio(playbackUrl);
       activeWebAudio = audio;
       let settled = false;
 
@@ -294,6 +429,17 @@ async function playRemoteAudioUrl(
         if (activeWebAudio === audio) {
           activeWebAudio = null;
         }
+        if (blobUrl) {
+          try {
+            URL.revokeObjectURL(blobUrl);
+          } catch {
+            // noop
+          }
+          if (activeWebBlobUrl === blobUrl) {
+            activeWebBlobUrl = null;
+          }
+          blobUrl = null;
+        }
         if (ok) {
           options.onProgress?.(1);
           options.onDone?.();
@@ -317,10 +463,17 @@ async function playRemoteAudioUrl(
   await ensureNativeAudioMode();
   if (token !== speechToken) return false;
 
+  // Baixa o MP3 completo para o cache local (com headers do ngrok/servidor) antes de tocar.
+  // Assim o player nativo lê 100% do armazenamento local e nunca pausa no meio de uma palavra.
+  const localFileUri = await ensureLocalNativeAudioUri(fullUrl);
+  if (token !== speechToken) return false;
+
   return new Promise<boolean>((resolve) => {
     let settled = false;
     let started = false;
+    let playRequested = false;
     let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+    let loadTimer: ReturnType<typeof setTimeout> | null = null;
 
     const finish = (ok: boolean) => {
       if (settled) return;
@@ -328,6 +481,10 @@ async function playRemoteAudioUrl(
       if (safetyTimer) {
         clearTimeout(safetyTimer);
         safetyTimer = null;
+      }
+      if (loadTimer) {
+        clearTimeout(loadTimer);
+        loadTimer = null;
       }
       clearHighlight();
       if (activeHighlightReset === clearHighlight) {
@@ -342,16 +499,38 @@ async function playRemoteAudioUrl(
     };
 
     try {
-      const player = createAudioPlayer(fullUrl, { updateInterval: 80 });
+      const source = localFileUri
+        ? localFileUri
+        : hasTunnelHeaders
+          ? { uri: fullUrl, headers: tunnelHeaders }
+          : fullUrl;
+      const player = createAudioPlayer(source, {
+        updateInterval: 80,
+        downloadFirst: false,
+        preferredForwardBufferDuration: 30,
+      });
       activeNativePlayer = player;
+
+      const triggerPlayOnce = () => {
+        if (playRequested || settled || token !== speechToken) return;
+        playRequested = true;
+        player.play();
+      };
 
       activeNativeSub = player.addListener('playbackStatusUpdate', (status) => {
         if (token !== speechToken) {
           finish(true);
           return;
         }
+        if (status.isLoaded && !playRequested) {
+          triggerPlayOnce();
+        }
         if (status.playing && !started) {
           started = true;
+          if (loadTimer) {
+            clearTimeout(loadTimer);
+            loadTimer = null;
+          }
           options.onStart?.();
         }
         if (status.playing && status.duration > 0) {
@@ -362,11 +541,20 @@ async function playRemoteAudioUrl(
         }
       });
 
+      // Fallback rápido caso o download/buffer trave antes de iniciar
+      loadTimer = setTimeout(() => {
+        if (!started && !settled) {
+          finish(false);
+        }
+      }, 12_000);
+
       safetyTimer = setTimeout(() => {
         finish(started);
       }, 30_000);
 
-      player.play();
+      if (player.isLoaded) {
+        triggerPlayOnce();
+      }
     } catch {
       finish(false);
     }
@@ -483,7 +671,11 @@ export async function preloadSpeech(
   const clean = text.trim();
   if (!clean) return;
   const rate = options.rate ?? DEFAULT_EJA_SPEECH_RATE;
-  await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
+  const fullUrl = await resolveBackendLaylaAudioUrl(clean, rate, options.studentId);
+  if (fullUrl && Platform.OS !== 'web') {
+    // Já deixa o MP3 baixado no cache local do celular para tocar em 0ms sem pausa
+    await ensureLocalNativeAudioUri(fullUrl);
+  }
 }
 
 /**

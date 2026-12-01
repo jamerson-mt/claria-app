@@ -152,12 +152,15 @@ export const DIFFICULTY_SIGNALS = [
   'Baixa visão',
   'Dificuldade motora',
   'Dificuldade auditiva',
+  'TDAH',
+  'TEA (Autismo)',
+  'Dislexia',
   'Não alfabetizado',
   'Prefere áudio',
   'Ritmo pausado',
 ] as const;
 
-export const AGE_GROUPS = ['15–29', '30–59', '60+'] as const;
+export const AGE_GROUPS = ['6–10', '11–14', '15–29', '30–59', '60+'] as const;
 
 export const CLASSROOM_SHIFTS = [
   { value: 'manha', label: 'Manhã' },

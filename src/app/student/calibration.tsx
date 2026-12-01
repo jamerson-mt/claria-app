@@ -24,6 +24,7 @@ import type { VoiceActionOutcome } from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import {
   CALIBRATION_OPTIONS,
+  resolveStudentAudience,
   type CalibrationOptionKey,
 } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
@@ -39,7 +40,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildSelectedSet(prefs?: string[] | null): Set<CalibrationOptionKey> {
+function buildSelectedSet(
+  prefs?: string[] | null,
+  calibrated?: boolean
+): Set<CalibrationOptionKey> {
   const initial = new Set<CalibrationOptionKey>();
   if (prefs) {
     for (const pref of prefs) {
@@ -47,6 +51,10 @@ function buildSelectedSet(prefs?: string[] | null): Set<CalibrationOptionKey> {
         initial.add(pref);
       }
     }
+  }
+  // No primeiro acesso (antes de calibrar), "Ouvir a ClarIA" já vem marcado como ativo
+  if (calibrated === false) {
+    initial.add('ouvir');
   }
   return initial;
 }
@@ -58,6 +66,7 @@ export default function StudentCalibrationScreen() {
   const {
     tabletStatus,
     isRestoringSession,
+    isDisconnecting,
     isVoiceCompanionActive,
     applyStudentUpdate,
     planAndRecordScreenEntry,
@@ -76,11 +85,12 @@ export default function StudentCalibrationScreen() {
   const studentId = student?.id ?? null;
 
   const [selected, setSelected] = useState<Set<CalibrationOptionKey>>(() =>
-    buildSelectedSet(student?.preferences)
+    buildSelectedSet(student?.preferences, student?.calibrated)
   );
   const [ouvirTouched, setOuvirTouched] = useState(false);
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [isFocused, setIsFocused] = useState(true);
   const handoffSpeechToSessionRef = useRef(false);
   const hasStudent = Boolean(student);
 
@@ -90,12 +100,16 @@ export default function StudentCalibrationScreen() {
   }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
-    if (isRestoringSession) return;
+    if (isRestoringSession || isDisconnecting || !isFocused) return;
     if (!hasStudent) {
+      void cancelListening();
       void stopSpeaking();
+      if (router.canDismiss()) {
+        router.dismissAll();
+      }
       router.replace('/student');
     }
-  }, [hasStudent, isRestoringSession]);
+  }, [cancelListening, hasStudent, isDisconnecting, isFocused, isRestoringSession]);
 
   const applyAdaptivePreview = useCallback(
     (nextSet: Set<CalibrationOptionKey>) => {
@@ -190,7 +204,11 @@ export default function StudentCalibrationScreen() {
   const saveAndFinish = useCallback(
     async (
       explicitPrefs?: CalibrationOptionKey[],
-      destinationRoute: '/student/session' | '/student/welcome' = '/student/session'
+      destinationRoute:
+        | '/student/session'
+        | '/student/welcome'
+        | '/student/alphabet'
+        | '/student/reading' = '/student/session'
     ) => {
       if (!student) return;
       setSubmitting(true);
@@ -234,6 +252,8 @@ export default function StudentCalibrationScreen() {
             inline_audio_base64: false,
             metadata: {
               preferred_name: student.preferred_name,
+              audience_profile: resolveStudentAudience(student.age_group),
+              age_group: student.age_group,
               difficulties: student.difficulties,
               calibration_preferences: finalPrefs,
               dialogue_memory: getAgentDialogueMetadata(),
@@ -251,11 +271,21 @@ export default function StudentCalibrationScreen() {
             ? agentResponse.speech.text
             : destinationRoute === '/student/welcome'
               ? `Ajustes aplicados, ${student.preferred_name}. Voltando ao início.`
-              : `Preferências aplicadas, ${student.preferred_name}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`;
+              : destinationRoute === '/student/alphabet'
+                ? `Ajustes aplicados, ${student.preferred_name}. Voltando para Alfabeto e Palavras.`
+                : destinationRoute === '/student/reading'
+                  ? `Ajustes aplicados, ${student.preferred_name}. Voltando para Leitura e Compreensão.`
+                  : `Preferências aplicadas, ${student.preferred_name}. Escolha Alfabeto e Palavras ou Leitura e Compreensão para começar.`;
 
           if (spokenWelcome) {
             markDialogueFacts(
-              destinationRoute === '/student/welcome' ? 'welcome' : 'session',
+              destinationRoute === '/student/welcome'
+                ? 'welcome'
+                : destinationRoute === '/student/alphabet'
+                  ? 'alphabet'
+                  : destinationRoute === '/student/reading'
+                    ? 'reading'
+                    : 'session',
               ['explained_session_modules'],
               spokenWelcome
             );
@@ -327,6 +357,9 @@ export default function StudentCalibrationScreen() {
         ],
         extra: {
           student_name: student?.preferred_name ?? '',
+          audience_profile: resolveStudentAudience(student?.age_group),
+          age_group: student?.age_group ?? '',
+          difficulties: student?.difficulties ?? [],
           is_calibrated: Boolean(student?.calibrated),
           active_preferences: Array.from(selected),
           selected_preferences: Array.from(selected),
@@ -452,7 +485,12 @@ export default function StudentCalibrationScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!studentId) return undefined;
+      setIsFocused(true);
+      if (!studentId) {
+        return () => {
+          setIsFocused(false);
+        };
+      }
       handoffSpeechToSessionRef.current = false;
       let active = true;
       const unregister = registerScreen(registrationBuilderRef.current());
@@ -461,7 +499,7 @@ export default function StudentCalibrationScreen() {
       const pendingMacro = consumeCalibrationMacro();
       if (pendingMacro && pendingMacro.commands.length > 0) {
         void (async () => {
-          const working = buildSelectedSet(studentPrefsRef.current);
+          const working = buildSelectedSet(studentPrefsRef.current, true);
           setSelected(new Set(working));
           await sleep(360);
           if (!active) return;
@@ -508,6 +546,7 @@ export default function StudentCalibrationScreen() {
 
         return () => {
           active = false;
+          setIsFocused(false);
           setSpotlight(null);
           unregister();
           if (!handoffSpeechToSessionRef.current) {
@@ -540,6 +579,7 @@ export default function StudentCalibrationScreen() {
 
       return () => {
         active = false;
+        setIsFocused(false);
         setSpotlight(null);
         unregister();
         if (!handoffSpeechToSessionRef.current) {
@@ -560,8 +600,8 @@ export default function StudentCalibrationScreen() {
     return <ClarIALoadingScreen message="Carregando seus ajustes..." />;
   }
 
-  if (!student) {
-    return null;
+  if (isDisconnecting || !student) {
+    return <ClarIALoadingScreen message="Encerrando sua sessão..." />;
   }
 
   const handleThemeChange = (mode: ColorSchemeMode) => {

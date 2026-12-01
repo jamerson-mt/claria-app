@@ -7,7 +7,7 @@ import {
   Tablet,
   Users,
 } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { Badge } from '@/components/ui/Badge';
@@ -22,11 +22,12 @@ import { accessApi } from '@/features/access/api';
 import type { ClassroomSummary } from '@/features/access/types';
 import { useAuth } from '@/features/auth/AuthContext';
 import { formatShiftLabel } from '@/features/student/utils';
+import { ApiError } from '@/services/apiClient';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, type ColorPalette } from '@/theme/tokens';
 
 export default function TeacherClassesScreen() {
-  const { token, user, isLoading: authLoading, signOut } = useAuth();
+  const { token, user, isLoading: authLoading, signOut, handleUnauthorized } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -34,9 +35,11 @@ export default function TeacherClassesScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const signingOutRef = useRef(false);
 
   const loadClassrooms = useCallback(async () => {
-    if (authLoading) return;
+    if (authLoading || signingOutRef.current) return;
     if (!token) {
       router.replace('/teacher/login');
       return;
@@ -44,16 +47,26 @@ export default function TeacherClassesScreen() {
     setError(null);
     try {
       const data = await accessApi.listTeacherClassrooms(token);
+      if (signingOutRef.current) return;
       setClassrooms(data);
     } catch (err) {
+      if (signingOutRef.current) return;
+      if (err instanceof ApiError && err.status === 401) {
+        await handleUnauthorized(err.message);
+        router.replace('/teacher/login');
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Não foi possível carregar suas turmas.');
     } finally {
-      setLoading(false);
+      if (!signingOutRef.current) {
+        setLoading(false);
+      }
     }
-  }, [authLoading, token]);
+  }, [authLoading, handleUnauthorized, token]);
 
   useFocusEffect(
     useCallback(() => {
+      if (signingOutRef.current) return undefined;
       void loadClassrooms();
       const intervalId = setInterval(() => {
         void loadClassrooms();
@@ -63,9 +76,21 @@ export default function TeacherClassesScreen() {
   );
 
   const handleSignOut = async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    setSigningOut(true);
+    setSettingsOpen(false);
+    await new Promise((resolve) => setTimeout(resolve, 120));
     await signOut();
+    if (router.canDismiss()) {
+      router.dismissAll();
+    }
     router.replace('/');
   };
+
+  if (signingOut) {
+    return <ClarIALoadingScreen message="Encerrando sessão..." />;
+  }
 
   if (authLoading || (loading && classrooms.length === 0)) {
     return (
@@ -110,7 +135,7 @@ export default function TeacherClassesScreen() {
               { fontFamily: bodyFont('medium'), fontSize: scaleFont(13) },
             ]}
           >
-            {user?.school_name ?? 'Escola Municipal ClarIA'}
+            {user?.school_name ?? 'Escola ClarIA'}
           </Text>
           <Text
             style={[
@@ -161,7 +186,7 @@ export default function TeacherClassesScreen() {
                 { fontFamily: bodyFont('regular'), fontSize: scaleFont(14) },
               ]}
             >
-              Peça à Gestão Escolar para adicionar sua conta a uma turma ativa da EJA.
+              Peça à Gestão Escolar para adicionar sua conta a uma turma ativa.
             </Text>
           </Card>
         ) : (

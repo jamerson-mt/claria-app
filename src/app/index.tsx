@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import {
   ArrowRight,
   Building2,
@@ -7,7 +7,7 @@ import {
   Tablet,
   Volume2,
 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { BrandWordmark } from '@/components/ui/BrandWordmark';
@@ -21,12 +21,16 @@ import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import {
   getApiBaseUrl,
+  getTunnelHeaders,
   normalizeApiUrl,
   resolveDefaultApiUrl,
   setCustomApiBaseUrl,
 } from '@/services/config';
+import { storage } from '@/services/storage';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
+
+const FIRST_ACCESS_HOME_VOICE_KEY = 'claria_first_access_home_voice_v1';
 
 export default function HomeScreen() {
   const { user, isLoading: authLoading } = useAuth();
@@ -41,6 +45,7 @@ export default function HomeScreen() {
   const [voicePhase, setVoicePhase] = useState<'idle' | 'loading' | 'speaking'>('idle');
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const redirectedRef = useRef(false);
+  const firstAccessCheckedRef = useRef(false);
 
   const activeSessionTarget = useMemo<{
     route: '/admin' | '/teacher/classes' | '/student/session' | '/student/welcome';
@@ -79,11 +84,49 @@ export default function HomeScreen() {
     router.replace(activeSessionTarget.route);
   }, [activeSessionTarget]);
 
-  useEffect(() => {
-    return () => {
-      void stopSpeaking();
-    };
+  const startHomeVoiceGuide = useCallback(() => {
+    const text =
+      'Bem-vindo à ClarIA. Toque em Sou Aluno para entrar na aula, ou em Sou Professor para acessar suas turmas.';
+    void speakPtBr(text, {
+      cues: [
+        { match: 'Sou Aluno', targetId: 'student' },
+        { match: 'Sou Professor', targetId: 'teacher' },
+      ],
+      onLoading: () => setVoicePhase('loading'),
+      onStart: () => setVoicePhase('speaking'),
+      onHighlightChange: setSpotlight,
+      onDone: () => {
+        setVoicePhase('idle');
+        setSpotlight(null);
+      },
+    });
   }, []);
+
+  // No primeiro acesso ao aplicativo, inicia automaticamente a voz de acompanhamento guiada
+  useFocusEffect(
+    useCallback(() => {
+      if (authLoading || isRestoringSession || activeSessionTarget) {
+        return undefined;
+      }
+
+      let active = true;
+      if (!firstAccessCheckedRef.current) {
+        firstAccessCheckedRef.current = true;
+        void storage.getItem(FIRST_ACCESS_HOME_VOICE_KEY).then((alreadyPlayed) => {
+          if (!active || alreadyPlayed) return;
+          void storage.setItem(FIRST_ACCESS_HOME_VOICE_KEY, '1');
+          startHomeVoiceGuide();
+        });
+      }
+
+      return () => {
+        active = false;
+        setVoicePhase('idle');
+        setSpotlight(null);
+        void stopSpeaking();
+      };
+    }, [activeSessionTarget, authLoading, isRestoringSession, startHomeVoiceGuide])
+  );
 
   if (authLoading || isRestoringSession) {
     return <ClarIALoadingScreen message="Verificando sua sessão..." />;
@@ -100,21 +143,7 @@ export default function HomeScreen() {
       setSpotlight(null);
       return;
     }
-    const text =
-      'Bem-vindo à ClarIA. Toque em Sou Aluno para entrar na aula, ou em Sou Professor para acessar suas turmas.';
-    void speakPtBr(text, {
-      cues: [
-        { match: 'Sou Aluno', targetId: 'student' },
-        { match: 'Sou Professor', targetId: 'teacher' },
-      ],
-      onLoading: () => setVoicePhase('loading'),
-      onStart: () => setVoicePhase('speaking'),
-      onHighlightChange: setSpotlight,
-      onDone: () => {
-        setVoicePhase('idle');
-        setSpotlight(null);
-      },
-    });
+    startHomeVoiceGuide();
   };
 
   const handleOpenStudent = () => {
@@ -139,7 +168,10 @@ export default function HomeScreen() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch(`${target}/health`, { signal: controller.signal });
+      const res = await fetch(`${target}/health`, {
+        headers: getTunnelHeaders(target),
+        signal: controller.signal,
+      });
       setServerFeedback(
         res.ok
           ? `Conectado com sucesso em ${target}`

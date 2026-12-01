@@ -63,7 +63,18 @@ export function normalizeApiUrl(raw: string): string {
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
+  if (/ngrok/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
   return `http://${trimmed}`;
+}
+
+export function getTunnelHeaders(url?: string): Record<string, string> {
+  const target = url ?? getApiBaseUrl();
+  if (/ngrok/i.test(target)) {
+    return { 'ngrok-skip-browser-warning': 'true' };
+  }
+  return {};
 }
 
 function replaceLoopbackIfNative(url: string): string {

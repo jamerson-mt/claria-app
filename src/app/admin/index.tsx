@@ -7,7 +7,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react-native';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { Badge } from '@/components/ui/Badge';
@@ -28,6 +28,7 @@ import type {
 } from '@/features/access/types';
 import { useAuth } from '@/features/auth/AuthContext';
 import { formatShiftLabel } from '@/features/student/utils';
+import { ApiError } from '@/services/apiClient';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import {
   AGE_GROUPS,
@@ -42,7 +43,7 @@ import {
 type AdminTab = 'classrooms' | 'students' | 'teachers';
 
 export default function AdminDashboardScreen() {
-  const { token, user, isLoading: authLoading, signOut } = useAuth();
+  const { token, user, isLoading: authLoading, signOut, handleUnauthorized } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -53,6 +54,8 @@ export default function AdminDashboardScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const signingOutRef = useRef(false);
 
   const [classSheetOpen, setClassSheetOpen] = useState(false);
   const [newClassName, setNewClassName] = useState('');
@@ -83,13 +86,14 @@ export default function AdminDashboardScreen() {
   const [savingTeacher, setSavingTeacher] = useState(false);
 
   const loadOverview = useCallback(async () => {
-    if (authLoading) return;
+    if (authLoading || signingOutRef.current) return;
     if (!token || user?.role !== 'admin') {
       router.replace('/admin/login');
       return;
     }
     try {
       const data = await accessApi.getAdminOverview(token);
+      if (signingOutRef.current) return;
       setOverview(data);
       setError(null);
       setSelectedClassFilter((current) => {
@@ -97,14 +101,23 @@ export default function AdminDashboardScreen() {
         return data.classrooms[0]?.id ?? null;
       });
     } catch (err) {
+      if (signingOutRef.current) return;
+      if (err instanceof ApiError && err.status === 401) {
+        await handleUnauthorized(err.message);
+        router.replace('/admin/login');
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Não foi possível carregar os dados da escola.');
     } finally {
-      setLoading(false);
+      if (!signingOutRef.current) {
+        setLoading(false);
+      }
     }
-  }, [authLoading, token, user?.role]);
+  }, [authLoading, handleUnauthorized, token, user?.role]);
 
   useFocusEffect(
     useCallback(() => {
+      if (signingOutRef.current) return;
       void loadOverview();
     }, [loadOverview])
   );
@@ -115,9 +128,25 @@ export default function AdminDashboardScreen() {
   );
 
   const handleSignOut = async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    setSigningOut(true);
+    setSettingsOpen(false);
+    setClassSheetOpen(false);
+    setStudentSheetOpen(false);
+    setTeacherSheetOpen(false);
+    setAssignClassroom(null);
+    await new Promise((resolve) => setTimeout(resolve, 120));
     await signOut();
+    if (router.canDismiss()) {
+      router.dismissAll();
+    }
     router.replace('/');
   };
+
+  if (signingOut) {
+    return <ClarIALoadingScreen message="Encerrando sessão..." />;
+  }
 
   const openNewClassSheet = () => {
     setNewClassName('');
@@ -131,7 +160,7 @@ export default function AdminDashboardScreen() {
   const handleCreateClassroom = async () => {
     if (!token) return;
     if (!newClassName.trim() || !newClassCode.trim()) {
-      setClassFormError('Informe o nome e o código curto da turma (ex.: EJA-C).');
+      setClassFormError('Informe o nome e o código curto da turma (ex.: 2A-M ou EJA-A).');
       return;
     }
     setSavingClass(true);
@@ -626,14 +655,14 @@ export default function AdminDashboardScreen() {
           helperTag="Obrigatório"
           value={newClassName}
           onChangeText={setNewClassName}
-          placeholder="Ex.: EJA — Turma C (Manhã)"
+          placeholder="Ex.: 2º Ano A ou EJA — Turma A"
         />
         <Input
           label="Código curto"
           helperTag="Obrigatório"
           value={newClassCode}
           onChangeText={setNewClassCode}
-          placeholder="Ex.: EJA-C"
+          placeholder="Ex.: 2A-M ou EJA-A"
           autoCapitalize="characters"
         />
 

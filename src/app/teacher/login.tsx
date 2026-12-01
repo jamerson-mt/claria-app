@@ -12,10 +12,10 @@ import { ScreenContainer } from '@/components/ui/ScreenContainer';
 import { useAuth } from '@/features/auth/AuthContext';
 import { ApiError } from '@/services/apiClient';
 import { useClarIATheme } from '@/theme/ThemeContext';
-import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
+import { spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
 export default function TeacherLoginScreen() {
-  const { user, isLoading: authLoading, signIn } = useAuth();
+  const { user, isLoading: authLoading, sessionNotice, clearSessionNotice, signIn } = useAuth();
   const { colors, displayFont, bodyFont, scaleFont } = useClarIATheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -24,6 +24,8 @@ export default function TeacherLoginScreen() {
   const [warning, setWarning] = useState<string | null>(null);
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const displayWarning = warning ?? sessionNotice;
 
   const isAlreadyTeacher = Boolean(
     user && (user.role === 'teacher' || user.role === 'admin')
@@ -42,6 +44,7 @@ export default function TeacherLoginScreen() {
   const handleSubmit = async () => {
     setWarning(null);
     setNetworkError(null);
+    clearSessionNotice();
 
     if (!email.trim() || !password) {
       setWarning('Informe seu e-mail escolar e sua senha.');
@@ -63,13 +66,6 @@ export default function TeacherLoginScreen() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const fillDemoTeacher = () => {
-    setEmail('professora@claria.edu.br');
-    setPassword('claria123');
-    setWarning(null);
-    setNetworkError(null);
   };
 
   return (
@@ -109,7 +105,7 @@ export default function TeacherLoginScreen() {
               setEmail(text);
               if (warning) setWarning(null);
             }}
-            placeholder="professora@claria.edu.br"
+            placeholder="seu.email@escola.edu.br"
             autoCapitalize="none"
             keyboardType="email-address"
             returnKeyType="next"
@@ -127,7 +123,7 @@ export default function TeacherLoginScreen() {
             autoCapitalize="none"
             returnKeyType="done"
             onSubmitEditing={() => void handleSubmit()}
-            warningMessage={warning}
+            warningMessage={displayWarning}
           />
 
           <Button
@@ -140,17 +136,6 @@ export default function TeacherLoginScreen() {
             style={styles.submitBtn}
           />
         </Card>
-
-        <Pressable
-          onPress={fillDemoTeacher}
-          accessibilityRole="button"
-          accessibilityLabel="Preencher conta de teste do professor"
-          style={({ pressed }) => [styles.demoLink, pressed && styles.pressed]}
-        >
-          <Text style={[styles.demoText, { fontFamily: bodyFont('medium') }]}>
-            Usar conta de teste (professora@claria.edu.br)
-          </Text>
-        </Pressable>
       </View>
     </ScreenContainer>
   );
@@ -186,18 +171,6 @@ const createStyles = (c: ColorPalette) =>
     },
     submitBtn: {
       marginTop: spacing.xs,
-    },
-    demoLink: {
-      minHeight: 44,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: spacing.md,
-      borderRadius: radii.pill,
-    },
-    demoText: {
-      color: c.textSecondary,
-      fontSize: 13,
-      textAlign: 'center',
     },
     pressed: {
       opacity: 0.82,

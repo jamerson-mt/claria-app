@@ -46,20 +46,11 @@ function computeVoiceCompanionActive(
   if (student.calibrated) {
     return student.preferences.includes('ouvir');
   }
+  // No primeiro acesso (ainda não calibrado), a voz de acompanhamento já vem ativa por padrão
   if (adaptations) {
     return adaptations.auto_read_aloud;
   }
-  if (student.preferences.includes('ouvir')) {
-    return true;
-  }
-  return student.difficulties.some((d) => {
-    const lower = d.toLowerCase();
-    return (
-      lower.includes('áudio') ||
-      lower.includes('baixa visão') ||
-      lower.includes('não alfabetiz')
-    );
-  });
+  return true;
 }
 
 interface StudentSessionContextValue {
@@ -71,6 +62,7 @@ interface StudentSessionContextValue {
   isVoiceCompanionActive: boolean;
   isVoiceInputPreferred: boolean;
   isRestoringSession: boolean;
+  isDisconnecting: boolean;
   isLoading: boolean;
   error: string | null;
   initializeTablet: (preferredClassroomId?: string) => Promise<void>;
@@ -81,6 +73,7 @@ interface StudentSessionContextValue {
   markDialogueFacts: (screen: StudentScreenKey, facts: string[], spokenText?: string) => void;
   getAgentDialogueMetadata: () => Record<string, unknown>;
   unlinkSelf: () => Promise<void>;
+  releaseWaitingTablet: () => Promise<void>;
   clearTabletSession: () => void;
 }
 
@@ -96,8 +89,12 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   const [tabletStatus, setTabletStatus] = useState<TabletStatusResponse | null>(null);
   const [adaptations, setAdaptations] = useState<UIAdaptations | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Contador monotônico que invalida respostas antigas de polling após desconexão/troca de sala
+  const sessionGenRef = useRef(0);
 
   // Memória de diálogo persistida por estudante/dia (cache do que já foi falado)
   const dialogueMemoryRef = useRef<StudentDialogueMemory | null>(null);
@@ -218,11 +215,13 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
 
   const initializeTablet = useCallback(
     async (preferredClassroomId?: string) => {
+      const gen = ++sessionGenRef.current;
       setIsLoading(true);
       setError(null);
       try {
         const resolvedDeviceId = await ensureDeviceId();
         const available = await accessApi.listPublicClassrooms();
+        if (gen !== sessionGenRef.current) return;
         setClassrooms(available);
 
         if (available.length === 0) {
@@ -235,20 +234,25 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
         const validClassroom = available.find((c) => c.id === candidateId) ?? available[0];
 
         await storage.setItem(CLASSROOM_ID_KEY, validClassroom.id);
+        if (gen !== sessionGenRef.current) return;
         setSelectedClassroomId(validClassroom.id);
 
         const status = await accessApi.registerTablet(resolvedDeviceId, validClassroom.id);
+        if (gen !== sessionGenRef.current) return;
         syncDialogueStudent(status.student?.id ?? null);
         setTabletStatus(status);
         syncAdaptiveTheme(status.student, null);
       } catch (err) {
+        if (gen !== sessionGenRef.current) return;
         const message =
           err instanceof Error
             ? err.message
             : 'Não foi possível conectar o tablet ao servidor ClarIA.';
         setError(message);
       } finally {
-        setIsLoading(false);
+        if (gen === sessionGenRef.current) {
+          setIsLoading(false);
+        }
       }
     },
     [ensureDeviceId, syncAdaptiveTheme, syncDialogueStudent]
@@ -256,23 +260,29 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
 
   const selectClassroom = useCallback(
     async (classroomId: string) => {
+      const gen = ++sessionGenRef.current;
       setIsLoading(true);
       setError(null);
       try {
         const resolvedDeviceId = await ensureDeviceId();
         await storage.setItem(CLASSROOM_ID_KEY, classroomId);
+        if (gen !== sessionGenRef.current) return;
         setSelectedClassroomId(classroomId);
         const status = await accessApi.registerTablet(resolvedDeviceId, classroomId);
+        if (gen !== sessionGenRef.current) return;
         syncDialogueStudent(status.student?.id ?? null);
         setTabletStatus(status);
         setAdaptations(null);
         syncAdaptiveTheme(status.student, null);
       } catch (err) {
+        if (gen !== sessionGenRef.current) return;
         const message =
           err instanceof Error ? err.message : 'Não foi possível trocar a sala deste tablet.';
         setError(message);
       } finally {
-        setIsLoading(false);
+        if (gen === sessionGenRef.current) {
+          setIsLoading(false);
+        }
       }
     },
     [ensureDeviceId, syncAdaptiveTheme, syncDialogueStudent]
@@ -281,9 +291,13 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   const currentPairingId = tabletStatus?.pairing_id ?? null;
 
   const refreshStatus = useCallback(async (): Promise<TabletStatusResponse | null> => {
-    if (!currentPairingId) return null;
+    if (!currentPairingId || isDisconnecting) return null;
+    const gen = sessionGenRef.current;
     try {
       const fresh = await accessApi.getTabletStatus(currentPairingId);
+      if (gen !== sessionGenRef.current) {
+        return null;
+      }
       syncDialogueStudent(fresh.student?.id ?? null);
       setTabletStatus(fresh);
       setError(null);
@@ -295,12 +309,22 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       }
       return fresh;
     } catch (err) {
+      if (gen !== sessionGenRef.current) {
+        return null;
+      }
       const message =
         err instanceof Error ? err.message : 'Conexão temporariamente instável com a sala.';
       setError(message);
       return null;
     }
-  }, [adaptations, currentPairingId, resetAdaptive, syncAdaptiveTheme, syncDialogueStudent]);
+  }, [
+    adaptations,
+    currentPairingId,
+    isDisconnecting,
+    resetAdaptive,
+    syncAdaptiveTheme,
+    syncDialogueStudent,
+  ]);
 
   const applyStudentUpdate = useCallback(
     (student: StudentResponse, nextAdaptations?: UIAdaptations | null) => {
@@ -383,24 +407,48 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
   }, []);
 
   const clearTabletSession = useCallback(() => {
+    sessionGenRef.current += 1;
     syncDialogueStudent(null);
     setTabletStatus(null);
     setAdaptations(null);
     setError(null);
+    setIsLoading(false);
     resetAdaptive();
   }, [resetAdaptive, syncDialogueStudent]);
 
   const unlinkSelf = useCallback(async () => {
+    sessionGenRef.current += 1;
+    setIsDisconnecting(true);
+    const pairingToRelease = currentPairingId;
+    try {
+      await stopSpeaking();
+      if (pairingToRelease) {
+        try {
+          await accessApi.releaseTablet(pairingToRelease);
+        } catch {
+          // Segue limpando localmente mesmo se houver oscilação momentânea de rede
+        }
+      }
+      clearTabletSession();
+    } finally {
+      setIsDisconnecting(false);
+    }
+  }, [clearTabletSession, currentPairingId]);
+
+  const releaseWaitingTablet = useCallback(async () => {
+    sessionGenRef.current += 1;
+    const pairingToRelease =
+      tabletStatus?.status === 'waiting' ? tabletStatus.pairing_id : null;
     await stopSpeaking();
-    if (currentPairingId) {
+    clearTabletSession();
+    if (pairingToRelease) {
       try {
-        await accessApi.releaseTablet(currentPairingId);
+        await accessApi.releaseTablet(pairingToRelease);
       } catch {
-        // Segue limpando localmente mesmo se houver oscilação momentânea de rede
+        // O backend também expira números ociosos automaticamente
       }
     }
-    clearTabletSession();
-  }, [clearTabletSession, currentPairingId]);
+  }, [clearTabletSession, tabletStatus]);
 
   useEffect(() => {
     if (tabletStatus?.student) {
@@ -418,6 +466,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       isVoiceCompanionActive,
       isVoiceInputPreferred,
       isRestoringSession,
+      isDisconnecting,
       isLoading,
       error,
       initializeTablet,
@@ -428,6 +477,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       markDialogueFacts,
       getAgentDialogueMetadata,
       unlinkSelf,
+      releaseWaitingTablet,
       clearTabletSession,
     }),
     [
@@ -439,6 +489,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       error,
       getAgentDialogueMetadata,
       initializeTablet,
+      isDisconnecting,
       isLoading,
       isRestoringSession,
       isVoiceCompanionActive,
@@ -446,6 +497,7 @@ export function StudentSessionProvider({ children }: { children: React.ReactNode
       markDialogueFacts,
       planAndRecordScreenEntry,
       refreshStatus,
+      releaseWaitingTablet,
       selectClassroom,
       selectedClassroomId,
       tabletStatus,

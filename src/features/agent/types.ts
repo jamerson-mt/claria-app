@@ -19,6 +19,7 @@ export type FrontendActionType =
   | 'HIGHLIGHT_ELEMENT'
   | 'TOGGLE_MIC'
   | 'SET_PREFERENCE'
+  | 'ACTIVITY_ACTION'
   | 'EXIT_ACTIVITY';
 
 export interface UIOption {
@@ -145,4 +146,22 @@ export interface StudentProfileResponse {
   learning_goal: string | null;
   ui_adaptations: UIAdaptations;
   updated_at: string;
+}
+
+export interface AlphabetSpellingLetter {
+  char: string;
+  display: string;
+  phonetic: string;
+  is_letter: boolean;
+}
+
+export interface AlphabetValidateResponse {
+  allowed: boolean;
+  kind: 'letter' | 'word' | 'invalid';
+  normalized_text: string;
+  display_text: string;
+  phonetic_letter: string | null;
+  spelling: AlphabetSpellingLetter[];
+  reason_code: string | null;
+  message: string | null;
 }

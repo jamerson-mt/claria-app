@@ -1,7 +1,7 @@
 import type { SpeechCue } from '@/features/speech/speechService';
 import { storage } from '@/services/storage';
 
-export type StudentScreenKey = 'welcome' | 'calibration' | 'session';
+export type StudentScreenKey = 'welcome' | 'calibration' | 'session' | 'alphabet' | 'reading';
 
 export interface SpokenRecord {
   intent: string;
@@ -49,6 +49,8 @@ export function createEmptyDialogueMemory(studentId: string): StudentDialogueMem
       welcome: 0,
       calibration: 0,
       session: 0,
+      alphabet: 0,
+      reading: 0,
     },
     spokenFacts: [],
     lastScreen: null,
@@ -73,6 +75,8 @@ export async function loadDialogueMemory(studentId: string): Promise<StudentDial
         welcome: parsed.screenVisits?.welcome ?? 0,
         calibration: parsed.screenVisits?.calibration ?? 0,
         session: parsed.screenVisits?.session ?? 0,
+        alphabet: parsed.screenVisits?.alphabet ?? 0,
+        reading: parsed.screenVisits?.reading ?? 0,
       },
       spokenFacts: Array.isArray(parsed.spokenFacts) ? parsed.spokenFacts : [],
       lastScreen: parsed.lastScreen ?? null,
@@ -287,10 +291,10 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       return {
         shouldSpeak: true,
         intent: 'explain_session',
-        text: `Sessão pronta, ${studentName}. Escolha Experiência ClarIA ou Leitura e Compreensão para começar.`,
+        text: `Sessão pronta, ${studentName}. Escolha Alfabeto e Palavras ou Leitura e Compreensão para começar.`,
         cues: [
           { match: `Sessão pronta, ${studentName}`, targetId: 'heading' },
-          { match: 'Experiência ClarIA', targetId: 'experiencia' },
+          { match: 'Alfabeto e Palavras', targetId: 'experiencia' },
           { match: 'Leitura e Compreensão', targetId: 'leitura' },
         ],
         newFacts: ['explained_session_modules'],
@@ -302,9 +306,9 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       return {
         shouldSpeak: true,
         intent: 'return_session_1',
-        text: `De volta aos estudos, ${studentName}. Escolha Experiência ClarIA ou Leitura e Compreensão, ou toque em ajustes.`,
+        text: `De volta aos estudos, ${studentName}. Escolha Alfabeto e Palavras ou Leitura e Compreensão, ou toque em ajustes.`,
         cues: [
-          { match: 'Experiência ClarIA', targetId: 'experiencia' },
+          { match: 'Alfabeto e Palavras', targetId: 'experiencia' },
           { match: 'Leitura e Compreensão', targetId: 'leitura' },
           { match: 'ajustes', targetId: 'adjust' },
         ],
@@ -322,6 +326,49 @@ export function planScreenGuidance(input: PlanGuidanceInput): ScreenGuidancePlan
       ],
       newFacts: ['return_session'],
     };
+  }
+
+  if (screen === 'alphabet') {
+    if (!isVoiceCompanionActive) {
+      return silent;
+    }
+
+    if (!facts.has('explained_alphabet')) {
+      return {
+        shouldSpeak: true,
+        intent: 'explain_alphabet',
+        text: `Aqui no alfabeto, ${studentName}, escolha uma letra para ouvir e ver imagens, ou digite uma palavra para eu soletrar com você.`,
+        cues: [
+          { match: 'escolha uma letra', targetId: 'vowels' },
+          { match: 'digite uma palavra', targetId: 'custom-input' },
+        ],
+        newFacts: ['explained_alphabet'],
+      };
+    }
+
+    return silent;
+  }
+
+  if (screen === 'reading') {
+    if (!isVoiceCompanionActive) {
+      return silent;
+    }
+
+    if (!facts.has('explained_reading')) {
+      return {
+        shouldSpeak: true,
+        intent: 'explain_reading',
+        text: `Aqui em Leitura e Compreensão, ${studentName}, você pode tocar em ouvir texto, simplificar ou dividir em blocos, e responder no seu ritmo.`,
+        cues: [
+          { match: 'ouvir texto', targetId: 'read-text' },
+          { match: 'simplificar', targetId: 'toggle-simplified' },
+          { match: 'dividir em blocos', targetId: 'toggle-chunks' },
+        ],
+        newFacts: ['explained_reading'],
+      };
+    }
+
+    return silent;
   }
 
   return silent;

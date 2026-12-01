@@ -15,6 +15,7 @@ import {
 } from '@/features/speech/StudentVoiceContext';
 import type { VoiceActionOutcome } from '@/features/speech/useVoiceInteraction';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
+import { resolveStudentAudience } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
 import { radii, spacing, touchTargets, type ColorPalette } from '@/theme/tokens';
 
@@ -26,6 +27,7 @@ export default function StudentWelcomeScreen() {
   const {
     tabletStatus,
     isRestoringSession,
+    isDisconnecting,
     refreshStatus,
     planAndRecordScreenEntry,
     getAgentDialogueMetadata,
@@ -43,6 +45,8 @@ export default function StudentWelcomeScreen() {
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const [unlinkSheetOpen, setUnlinkSheetOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
+  const [isFocused, setIsFocused] = useState(true);
+  const unlinkingRef = useRef(false);
 
   const student = tabletStatus?.student ?? null;
   const studentId = student?.id ?? null;
@@ -53,12 +57,16 @@ export default function StudentWelcomeScreen() {
   }, [planAndRecordScreenEntry]);
 
   useEffect(() => {
-    if (isRestoringSession) return;
+    if (isRestoringSession || isDisconnecting || unlinkingRef.current || !isFocused) return;
     if (!tabletStatus || tabletStatus.status !== 'paired' || !studentId) {
+      void cancelListening();
       void stopSpeaking();
+      if (router.canDismiss()) {
+        router.dismissAll();
+      }
       router.replace('/student');
     }
-  }, [isRestoringSession, studentId, tabletStatus]);
+  }, [cancelListening, isDisconnecting, isFocused, isRestoringSession, studentId, tabletStatus]);
 
   const replayWelcome = useCallback(() => {
     if (!student) return;
@@ -107,6 +115,9 @@ export default function StudentWelcomeScreen() {
         ],
         extra: {
           student_name: student?.preferred_name ?? '',
+          audience_profile: resolveStudentAudience(student?.age_group),
+          age_group: student?.age_group ?? '',
+          difficulties: student?.difficulties ?? [],
           is_calibrated: Boolean(student?.calibrated),
           active_preferences: student?.preferences ?? [],
           dialogue_memory: getAgentDialogueMetadata(),
@@ -178,12 +189,23 @@ export default function StudentWelcomeScreen() {
   // Registra no fone flutuante global e planeja orientação contextual ao focar a tela
   useFocusEffect(
     useCallback(() => {
-      if (!studentId) return undefined;
+      setIsFocused(true);
+      if (!studentId || unlinkingRef.current) {
+        return () => {
+          setIsFocused(false);
+        };
+      }
       let active = true;
       const unregister = registerScreen(registrationBuilderRef.current());
 
+      const pollIntervalId = setInterval(() => {
+        if (!unlinkingRef.current) {
+          void refreshStatus();
+        }
+      }, POLL_INTERVAL_MS);
+
       void planEntryRef.current('welcome').then((plan) => {
-        if (!active) return;
+        if (!active || unlinkingRef.current) return;
         if (!plan.shouldSpeak) {
           scheduleAutoListen(500);
           return;
@@ -209,27 +231,22 @@ export default function StudentWelcomeScreen() {
 
       return () => {
         active = false;
+        setIsFocused(false);
+        clearInterval(pollIntervalId);
         setIsSpeaking(false);
         setSpotlight(null);
         unregister();
         void stopSpeaking();
       };
-    }, [registerScreen, scheduleAutoListen, studentId])
+    }, [refreshStatus, registerScreen, scheduleAutoListen, studentId])
   );
-
-  useEffect(() => {
-    const intervalId = setInterval(() => {
-      void refreshStatus();
-    }, POLL_INTERVAL_MS);
-    return () => clearInterval(intervalId);
-  }, [refreshStatus]);
 
   if (isRestoringSession) {
     return <ClarIALoadingScreen message="Retomando sua aula..." />;
   }
 
-  if (!student || !tabletStatus) {
-    return null;
+  if (unlinking || isDisconnecting || !student || !tabletStatus) {
+    return <ClarIALoadingScreen message="Encerrando sua sessão..." />;
   }
 
   const handleContinue = () => {
@@ -243,15 +260,18 @@ export default function StudentWelcomeScreen() {
   };
 
   const handleConfirmUnlink = async () => {
+    if (unlinkingRef.current) return;
+    unlinkingRef.current = true;
     setUnlinking(true);
-    try {
-      await cancelListening();
-      await unlinkSelf();
-      setUnlinkSheetOpen(false);
-      router.replace('/student');
-    } finally {
-      setUnlinking(false);
+    setUnlinkSheetOpen(false);
+    // Aguarda o fechamento nativo do Modal no Android antes de desmontar a tela
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    await cancelListening();
+    await unlinkSelf();
+    if (router.canDismiss()) {
+      router.dismissAll();
     }
+    router.replace('/student');
   };
 
   return (

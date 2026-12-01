@@ -1,9 +1,10 @@
 import { Platform } from 'react-native';
 import { ApiError, apiRequest } from '@/services/apiClient';
-import { getApiBaseUrl } from '@/services/config';
+import { getApiBaseUrl, getTunnelHeaders } from '@/services/config';
 import type {
   AgentInteractionResponse,
   AgentInteractRequest,
+  AlphabetValidateResponse,
   CalibrationRequest,
   CalibrationResponse,
   SpeechPayload,
@@ -44,6 +45,9 @@ function uploadMultipartNative<T>(
     xhr.open('POST', url);
     xhr.timeout = timeoutMs;
     xhr.setRequestHeader('Accept', 'application/json');
+    for (const [key, value] of Object.entries(getTunnelHeaders(url))) {
+      xhr.setRequestHeader(key, value);
+    }
 
     xhr.onload = () => {
       const rawText = xhr.responseText ?? '';
@@ -110,6 +114,34 @@ export const agentApi = {
     });
   },
 
+  validateAlphabetWord(text: string, studentId?: string): Promise<AlphabetValidateResponse> {
+    return apiRequest<AlphabetValidateResponse>('/api/v1/agent/alphabet/validate', {
+      method: 'POST',
+      body: { text, student_id: studentId },
+      timeoutMs: 8_000,
+    });
+  },
+
+  sendTelemetry(
+    studentId: string,
+    events: {
+      event_type:
+        | 'QUESTION_ANSWERED'
+        | 'AUDIO_REPLAY'
+        | 'SIMPLIFY_REQUESTED'
+        | 'HELP_REQUESTED';
+      is_correct?: boolean;
+      attempts?: number;
+      screen?: string;
+    }[]
+  ): Promise<unknown> {
+    return apiRequest<unknown>('/api/v1/agent/telemetry', {
+      method: 'POST',
+      body: { student_id: studentId, events, include_audio: false },
+      timeoutMs: 6_000,
+    });
+  },
+
   interactText(payload: AgentInteractRequest): Promise<AgentInteractionResponse> {
     return apiRequest<AgentInteractionResponse>('/api/v1/agent/interact', {
       method: 'POST',
@@ -159,6 +191,7 @@ export const agentApi = {
         method: 'POST',
         headers: {
           Accept: 'application/json',
+          ...getTunnelHeaders(url),
         },
         body: formData,
         signal: controller.signal,

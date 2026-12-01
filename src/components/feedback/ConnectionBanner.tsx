@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import {
   getApiBaseUrl,
+  getTunnelHeaders,
   normalizeApiUrl,
   resolveDefaultApiUrl,
   setCustomApiBaseUrl,
@@ -33,7 +34,10 @@ export function ConnectionBanner({ message, onRetry }: ConnectionBannerProps) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch(`${normalized}/health`, { signal: controller.signal });
+      const res = await fetch(`${normalized}/health`, {
+        headers: getTunnelHeaders(normalized),
+        signal: controller.signal,
+      });
       if (res.ok) {
         setTestResult({ ok: true, text: `Conectado com sucesso em ${normalized}` });
       } else {

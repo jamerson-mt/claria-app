@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from './config';
+import { getApiBaseUrl, getTunnelHeaders } from './config';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -32,6 +32,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...getTunnelHeaders(url),
   };
 
   if (body !== undefined) {

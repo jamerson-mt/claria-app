@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, Check, MapPin, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '@/components/feedback/ConnectionBanner';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { ClarIALoadingScreen } from '@/components/ui/ClarIALoadingScreen';
 import { PulseDot } from '@/components/ui/PulseDot';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
-import { preloadSpeech, speakPtBr, stopSpeaking } from '@/features/speech/speechService';
+import { speakPtBr, stopSpeaking } from '@/features/speech/speechService';
 import { useStudentSession } from '@/features/student/StudentSessionContext';
 import { formatShiftLabel, getPairingPhrase } from '@/features/student/utils';
 import { useClarIATheme } from '@/theme/ThemeContext';
@@ -29,41 +29,72 @@ export default function StudentWaitingScreen() {
     initializeTablet,
     selectClassroom,
     refreshStatus,
-    clearTabletSession,
+    releaseWaitingTablet,
   } = useStudentSession();
 
   const [voicePhase, setVoicePhase] = useState<'idle' | 'loading' | 'speaking'>('idle');
   const [roomSheetOpen, setRoomSheetOpen] = useState(false);
+  const [isFocused, setIsFocused] = useState(true);
+  const [exiting, setExiting] = useState(false);
   const redirectedRef = useRef(false);
+  const exitingRef = useRef(false);
+  const lastSpokenPairingIdRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    redirectedRef.current = false;
-    void initializeTablet();
-  }, [initializeTablet]);
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      redirectedRef.current = false;
+      exitingRef.current = false;
+      void initializeTablet();
 
-  useEffect(() => {
-    return () => {
-      void stopSpeaking();
-    };
-  }, []);
+      return () => {
+        setIsFocused(false);
+        setVoicePhase('idle');
+        void stopSpeaking();
+      };
+    }, [initializeTablet])
+  );
 
+  // Se o número expirou por tempo limite enquanto aguardava, gera um número novo automaticamente
   useEffect(() => {
-    if (tabletStatus?.status === 'waiting' && tabletStatus.code) {
-      void preloadSpeech(getPairingPhrase(tabletStatus.code));
+    if (!isFocused || exitingRef.current || isLoading) return;
+    if (tabletStatus?.status === 'released') {
+      lastSpokenPairingIdRef.current = null;
+      void initializeTablet();
     }
-  }, [tabletStatus?.code, tabletStatus?.status]);
+  }, [initializeTablet, isFocused, isLoading, tabletStatus?.status]);
+
+  // Voz de acompanhamento ativa no primeiro acesso: anuncia o número novo automaticamente
+  useEffect(() => {
+    if (!isFocused || exitingRef.current) return;
+    if (
+      tabletStatus?.status === 'waiting' &&
+      tabletStatus.code &&
+      tabletStatus.pairing_id !== lastSpokenPairingIdRef.current
+    ) {
+      lastSpokenPairingIdRef.current = tabletStatus.pairing_id;
+      const phrase = getPairingPhrase(tabletStatus.code);
+      void speakPtBr(phrase, {
+        onLoading: () => setVoicePhase('loading'),
+        onStart: () => setVoicePhase('speaking'),
+        onDone: () => setVoicePhase('idle'),
+      });
+    }
+  }, [isFocused, tabletStatus?.code, tabletStatus?.pairing_id, tabletStatus?.status]);
 
   useEffect(() => {
+    if (!isFocused || exitingRef.current) return;
     if (tabletStatus?.status === 'paired' && tabletStatus.student && !redirectedRef.current) {
       redirectedRef.current = true;
       void stopSpeaking();
       router.replace(tabletStatus.student.calibrated ? '/student/session' : '/student/welcome');
     }
-  }, [tabletStatus]);
+  }, [isFocused, tabletStatus]);
 
   useEffect(() => {
+    if (!isFocused || exitingRef.current) return undefined;
     if (!tabletStatus?.pairing_id || tabletStatus.status !== 'waiting') {
-      return;
+      return undefined;
     }
 
     const intervalId = setInterval(() => {
@@ -71,7 +102,7 @@ export default function StudentWaitingScreen() {
     }, POLL_INTERVAL_MS);
 
     return () => clearInterval(intervalId);
-  }, [refreshStatus, tabletStatus?.pairing_id, tabletStatus?.status]);
+  }, [isFocused, refreshStatus, tabletStatus?.pairing_id, tabletStatus?.status]);
 
   const handleSpeakNumber = async () => {
     if (!tabletStatus?.code) return;
@@ -83,15 +114,26 @@ export default function StudentWaitingScreen() {
     });
   };
 
-  const handleExit = () => {
-    void stopSpeaking();
-    clearTabletSession();
+  const handleExit = async () => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    setExiting(true);
+    setRoomSheetOpen(false);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await releaseWaitingTablet();
+    if (router.canDismiss()) {
+      router.dismissAll();
+    }
     router.replace('/');
   };
 
   const activeClassroom = classrooms.find((c) => c.id === selectedClassroomId);
 
-  if (isLoading && !tabletStatus) {
+  if (exiting) {
+    return <ClarIALoadingScreen message="Voltando ao início..." />;
+  }
+
+  if ((isLoading || !tabletStatus || tabletStatus.status !== 'waiting') && !error) {
     return (
       <ClarIALoadingScreen
         message="Preparando o seu número de hoje..."
@@ -105,7 +147,7 @@ export default function StudentWaitingScreen() {
       <View style={styles.layout}>
         <View style={styles.header}>
           <Pressable
-            onPress={handleExit}
+            onPress={() => void handleExit()}
             accessibilityRole="button"
             accessibilityLabel="Voltar para a tela inicial"
             style={({ pressed }) => [styles.ghostAction, pressed && styles.pressed]}
